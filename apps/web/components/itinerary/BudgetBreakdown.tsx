@@ -50,7 +50,7 @@ export function BudgetBreakdown({ breakdown }: Props) {
           <UiText id="tfa5c1ce38652" fallback="Budget Breakdown" />{" "}
         </h2>
         {breakdown.total > 0 && (
-          <span className="whitespace-nowrap text-xl font-bold text-emerald-700">
+          <span className="min-w-0 max-w-full text-xl font-bold text-emerald-700">
             {breakdown.complete === false &&
               (formattingLocale === "vi"
                 ? "Tạm tính các khoản đã có giá · "

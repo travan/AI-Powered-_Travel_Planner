@@ -202,3 +202,22 @@ it("localizes the photographed generated text and budget labels without changing
   );
   expect(source.days[0]!.title).toBe("Ngày 1 tại Singapore");
 });
+
+it.each(["en", "vi"])(
+  "preserves descriptive day titles when displaying %s",
+  async (locale) => {
+    const { localizedPlan } =
+      await import("../../../../../packages/types/src/index");
+    const source = structuredClone(plan);
+    source.days[0]!.city = "Singapore";
+    source.days[0]!.city_names = { en: "Singapore", vi: "Tân Gia Ba" };
+    source.days[0]!.title = "Day 1 in Singapore: Gardens and hawker food";
+    expect(localizedPlan(source, locale).days[0]!.title).toBe(
+      source.days[0]!.title,
+    );
+    source.days[0]!.title = "Day 1 in Singapore";
+    expect(localizedPlan(source, locale).days[0]!.title).toBe(
+      locale === "vi" ? "Ngày 1 tại Tân Gia Ba" : "Day 1 in Singapore",
+    );
+  },
+);

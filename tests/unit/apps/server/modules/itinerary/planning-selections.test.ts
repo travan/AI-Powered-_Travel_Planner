@@ -24,11 +24,9 @@ function service() {
 }
 beforeEach(() => {
   sql.query.mockReset().mockResolvedValue({ rows: [{ role: "host" }] });
-  client.query
-    .mockReset()
-    .mockImplementation(async (query: string) => ({
-      rows: query.includes("returning") ? [{}] : [],
-    }));
+  client.query.mockReset().mockImplementation(async (query: string) => ({
+    rows: query.includes("returning") ? [{}] : [],
+  }));
   client.release.mockReset();
   pool.connect.mockReset().mockResolvedValue(client);
 });
@@ -119,4 +117,103 @@ describe("atomic planning checkbox saves", () => {
       ).length,
     ).toBeGreaterThan(0);
   });
+});
+
+it.each([
+  ["Da Nang", "Đà Nẵng", "da-nang"],
+  ["Singapore", "Tân Gia Ba", "singapore"],
+])(
+  "replaces catalog accommodation when booked city %s uses alias %s",
+  async (city, alias, slug) => {
+    const { createPlanningCriteria } =
+      await import("../../../../../../packages/types/src/journey");
+    const plan = {
+      title: "Trip",
+      overview: "Trip",
+      currency: "VND",
+      num_days: 1,
+      num_travelers: 1,
+      total_cost: 0,
+      suggestions: [],
+      seasonal_notes: {},
+      budget_breakdown: {},
+      planning: createPlanningCriteria(),
+      city_catalog: { [slug]: { name: { en: city, vi: alias } } },
+      days: [
+        {
+          day_number: 1,
+          date: "2026-12-01",
+          city,
+          city_slug: slug,
+          city_names: { en: city, vi: alias },
+          title: "Day",
+          activities: [],
+        },
+      ],
+      hotels: [
+        {
+          id: "catalog",
+          name: "Suggested hotel",
+          city,
+          price: {
+            amount: 100000,
+            currency: "VND",
+            scope: "room_night",
+            status: "estimated",
+            evidence: { source: "catalog" },
+          },
+        },
+      ],
+      restaurants: [],
+      transport_summary: [],
+    };
+    sql.query.mockImplementation(async (query: string) => ({
+      rows: query.includes("select t.current_plan")
+        ? [{ current_plan: plan, planning_version: 1, planning_locked_ids: [] }]
+        : [],
+    }));
+    const refreshPresentation = vi.fn(async (value) => value);
+    const journey = new JourneyService(
+      sql as never,
+      { refreshPresentation } as never,
+      pool as never,
+    );
+    vi.spyOn(journey, "listStays").mockResolvedValue([
+      {
+        id: "booked",
+        city: alias,
+        name: "Booked hotel",
+        booking_status: "booked",
+        rooms: 2,
+        nights: 3,
+        total_price: 1200000,
+        currency: "VND",
+      },
+    ] as never);
+    const result = await journey.getPlan("trip", "owner");
+    expect(result.hotels.map((hotel) => hotel.name)).toEqual(["Booked hotel"]);
+    expect(result.hotels[0]!.price?.amount).toBe(200000);
+    expect(result.hotels[0]).toMatchObject({ rooms: 2, nights: 3 });
+    expect(plan.hotels[0]!.name).toBe("Suggested hotel");
+  },
+);
+
+it("preserves actionable translation errors without exposing arbitrary backend messages", async () => {
+  const { classifyJobError, publicJobError } =
+    await import("../../../../../../apps/server/src/modules/itinerary/journey/planning-job-error");
+  const { HttpException } = require("@nestjs/common");
+  for (const [code, status] of [
+    ["TRANSLATION_SOURCE_CHANGED", 409],
+    ["TRANSLATION_PROVIDER_UNAVAILABLE", 400],
+  ] as const) {
+    expect(
+      classifyJobError(
+        new HttpException({ code }, status),
+        "translate",
+        "translate",
+      ),
+    ).toMatchObject({ code, terminal: true });
+    expect(publicJobError(code)).toBe(code);
+  }
+  expect(publicJobError("private upstream message")).toBe("PLANNING_FAILED");
 });

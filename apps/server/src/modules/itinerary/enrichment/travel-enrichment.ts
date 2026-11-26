@@ -1,4 +1,3 @@
-import { hasPriceEvidence, currentCatalogPrice } from "@travel/types";
 import { catalogPrice } from "./catalog-prices.js";
 import type {
   BookingLink,
@@ -12,6 +11,8 @@ import type {
 import type { CityPlanningData } from "../../cities/domain/city.entity.js";
 import * as types from "@travel/types";
 const {
+  hasPriceEvidence,
+  currentCatalogPrice,
   mapUrl,
   timelineMinutes,
   activityMinutes,

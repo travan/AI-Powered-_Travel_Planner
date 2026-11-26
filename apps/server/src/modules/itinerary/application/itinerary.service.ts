@@ -688,9 +688,11 @@ export class ItineraryService {
     // Full-plan provider responses cannot assert server-only price provenance or user confirmation.
     for (const item of [
       ...detail.days.flatMap((day) => day.activities),
-      ...detail.transport_summary,
-      ...detail.hotels,
-      ...detail.restaurants,
+      ...(Array.isArray(detail.transport_summary)
+        ? detail.transport_summary
+        : []),
+      ...(Array.isArray(detail.hotels) ? detail.hotels : []),
+      ...(Array.isArray(detail.restaurants) ? detail.restaurants : []),
     ]) {
       if (item.price) {
         delete item.price.evidence;

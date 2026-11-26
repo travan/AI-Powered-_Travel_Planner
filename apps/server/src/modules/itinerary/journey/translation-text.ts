@@ -1,8 +1,7 @@
-import {
-  isSystemActivityName,
-  type Activity,
-  type Itinerary,
-} from "@travel/types";
+import type { Activity, Itinerary } from "@travel/types";
+import * as types from "@travel/types";
+const { isSystemActivityName } =
+  (types as unknown as { default?: typeof types }).default ?? types;
 /** Mask names, links and numeric tokens even when embedded in descriptive prose. */
 export function protectTranslationText(
   plan: Itinerary,

@@ -299,7 +299,7 @@ export function TranslationControls({
               type="button"
               disabled={status !== "idle"}
               onClick={() => void translate(locale)}
-              className="mt-2 rounded-full border border-primary px-4 py-2 font-bold text-primary disabled:opacity-50"
+              className="mt-2 min-h-11 scroll-mt-24 scroll-mb-32 rounded-full border border-primary px-4 py-2 font-bold text-primary disabled:opacity-50"
             >
               {t("retry")}
             </button>

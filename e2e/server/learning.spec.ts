@@ -299,7 +299,10 @@ test("bilingual identity, transactional memory, approved costs, feedback privacy
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
-  expect(records.some((r) => r.quality.source === "user_reviewed")).toBe(true);
+  // AI-only prices are now unpriced, so even a positive review cannot qualify
+  // this incomplete budget as a verified training example.
+  expect(first.result.budget_breakdown.complete).toBe(false);
+  expect(records.some((r) => r.quality.source === "user_reviewed")).toBe(false);
   expect(records.some((r) => r.quality.source === "approved_spending")).toBe(
     true,
   );

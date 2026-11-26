@@ -415,3 +415,90 @@ describe("AI failure persistence", () => {
     },
   );
 });
+
+it.each([undefined, null])(
+  "handles provider responses with absent optional cost lists (%s)",
+  async (missing) => {
+    const { MockAIProvider } =
+      await import("../../../../../../packages/ai/src/index");
+    vi.stubEnv("AI_PROVIDER", "mock");
+    const overview = vi
+      .spyOn(MockAIProvider.prototype, "generateOverview")
+      .mockResolvedValue({
+        title: "Tokyo",
+        overview: "Trip",
+        cities: ["tokyo"],
+        total_days: 1,
+        day_plan: ["Tokyo"],
+      } as never);
+    const detail = vi
+      .spyOn(MockAIProvider.prototype, "generateDetail")
+      .mockResolvedValue({
+        title: "Tokyo",
+        overview: "Trip",
+        currency: "VND",
+        num_days: 1,
+        num_travelers: 1,
+        days: [
+          {
+            day_number: 1,
+            date: "2026-12-01",
+            city: "Tokyo",
+            title: "Tokyo",
+            activities: [],
+          },
+        ],
+        total_cost: 0,
+        suggestions: [],
+        seasonal_notes: {},
+        budget_breakdown: {},
+        hotels: missing,
+        restaurants: missing,
+        transport_summary: missing,
+      } as never);
+    const city = {
+      slug: "tokyo",
+      name: { en: "Tokyo" },
+      country: "JP",
+      currency: "JPY",
+      timezone: "Asia/Tokyo",
+      places: [],
+      activities: [],
+      lat: 35,
+      lon: 139,
+      popular: false,
+    };
+    const repository = createRepository(vi.fn());
+    repository.createComplete = vi.fn().mockResolvedValue("legacy");
+    try {
+      await new ItineraryService(repository, {
+        remember: vi.fn().mockResolvedValue(city),
+        findForPlanning: vi.fn().mockResolvedValue(city),
+      } as never).generate({
+        userId: "owner",
+        dto: {
+          cities: ["tokyo"],
+          num_days: 1,
+          start_date: "2026-12-01",
+          currency: "VND",
+          trip_style: "mixed",
+          num_travelers: 1,
+          force_refresh: true,
+        },
+      });
+      expect(repository.createComplete).toHaveBeenCalledWith(
+        expect.objectContaining({
+          result: expect.objectContaining({
+            hotels: expect.any(Array),
+            restaurants: expect.any(Array),
+            transport_summary: expect.any(Array),
+          }),
+        }),
+      );
+    } finally {
+      overview.mockRestore();
+      detail.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  },
+);

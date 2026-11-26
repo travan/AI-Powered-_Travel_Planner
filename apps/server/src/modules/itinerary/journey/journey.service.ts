@@ -65,6 +65,7 @@ import type {
 } from "@travel/types";
 import * as travelTypes from "@travel/types";
 const {
+  placeKey,
   itineraryTextSegments,
   applyItineraryTranslation,
   upgradeJourneyPlan,
@@ -1337,12 +1338,25 @@ export class JourneyService implements OnModuleInit, OnModuleDestroy {
       ];
       // User-entered booking prices carry their own currency and price evidence.
       // Reconciliation applies room/night multipliers after currency conversion.
+      const cityAliases = new Map<string, string>();
+      for (const [slug, city] of Object.entries(plan.city_catalog ?? {})) {
+        for (const label of [slug, ...Object.values(city.name)])
+          cityAliases.set(placeKey(label), slug);
+      }
+      for (const day of plan.days) {
+        const key =
+          day.city_slug ??
+          cityAliases.get(placeKey(day.city)) ??
+          placeKey(day.city);
+        for (const label of [day.city, ...Object.values(day.city_names ?? {})])
+          cityAliases.set(placeKey(label), key);
+      }
+      const cityKey = (city: string) =>
+        cityAliases.get(placeKey(city)) ?? placeKey(city);
       plan.hotels = [
         ...plan.hotels.filter(
           (h) =>
-            !activeStays.some(
-              (s) => s.city.toLocaleLowerCase() === h.city?.toLocaleLowerCase(),
-            ),
+            !activeStays.some((s) => cityKey(s.city) === cityKey(h.city ?? "")),
         ),
         ...activeStays.map((stay) => {
           const amount =

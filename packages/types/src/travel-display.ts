@@ -35,8 +35,18 @@ export function localizedPlan(plan: Itinerary, locale: string): Itinerary {
     return names?.[locale] ?? names?.en ?? fallback;
   };
   for (const day of copy.days ?? []) {
+    const cityLabels = new Set([
+      day.city,
+      ...Object.values(day.city_names ?? {}),
+      ...Object.values(copy.city_catalog?.[day.city_slug ?? ""]?.name ?? {}),
+    ]);
+    const generatedTitle = [...cityLabels].some(
+      (city) =>
+        day.title === `Ngày ${day.day_number} tại ${city}` ||
+        day.title === `Day ${day.day_number} in ${city}`,
+    );
     day.city = day.city_names?.[locale] ?? name(day.city_slug, day.city);
-    if (/^(?:Ngày \d+ tại |Day \d+ in )/.test(day.title))
+    if (generatedTitle)
       day.title =
         locale === "vi"
           ? `Ngày ${day.day_number} tại ${day.city}`

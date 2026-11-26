@@ -106,6 +106,8 @@ export function publicJobError(code?: string) {
     case "AI_AUTH_INVALID":
     case "AI_RATE_LIMITED":
     case "NO_ITINERARY":
+    case "TRANSLATION_SOURCE_CHANGED":
+    case "TRANSLATION_PROVIDER_UNAVAILABLE":
     case "LOCATION_LOOKUP_UNAVAILABLE":
       return code;
     default:
@@ -164,6 +166,17 @@ export function classifyJobError(error: unknown, stage: string, kind: string) {
       ? body.issues.find((issue) => issue.severity === "error")?.code
       : body?.code;
   const params = planningErrorParams(reason);
+  if (
+    kind === "translate" &&
+    ["TRANSLATION_SOURCE_CHANGED", "TRANSLATION_PROVIDER_UNAVAILABLE"].includes(body?.code ?? "")
+  )
+    return {
+      code: body!.code!,
+      params: {},
+      status,
+      terminal: status != null && [400, 403, 404, 409].includes(status),
+      retrySeconds: 15,
+    };
   if (kind === "generate" && body?.code && generationCodes.has(body.code))
     return {
       code: body.code,

@@ -1,5 +1,7 @@
 import type { CurrencyQuote, ScopedPrice, Itinerary } from "@travel/types";
-import { currentCatalogPrice, hasPriceEvidence } from "@travel/types";
+import * as types from "@travel/types";
+const { currentCatalogPrice, hasPriceEvidence } =
+  (types as unknown as { default?: typeof types }).default ?? types;
 import type {
   CityActivity,
   CityPlanningData,

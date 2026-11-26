@@ -152,7 +152,12 @@ try {
     const itinerary = result.itineraries[0];
     assert.equal(itinerary.schema_version, 2);
     assert.equal(itinerary.days.length, scenario.days);
-    assert.ok(itinerary.transport_summary.some((s: any) => s.to === "Hà Nội"));
+    if (scenario.cities.some((city) => city !== "ha-noi"))
+      assert.ok(
+        itinerary.transport_summary.some(
+          (s: any) => s.to_city_slug === "ha-noi",
+        ),
+      );
     assert.ok(
       itinerary.days.some((d: any) =>
         d.activities.some((a: any) => a.kind === "meal"),
@@ -371,6 +376,49 @@ try {
   );
   const todos = await request(`trips/${tripId}/planning-checklist`);
   assert.ok(todos.every((t: any) => t.status === "todo"));
+  assert.ok(todos.length > 0);
+  plan = await request(`trips/${tripId}/planning`);
+  const checklistEvents = async () =>
+    Number(
+      (
+        await pool.query(
+          "select count(*) n from product_notifications where trip_id=$1 and recipient_id=$2 and category='checklist'",
+          [tripId, host],
+        )
+      ).rows[0].n,
+    );
+  const eventCount = await checklistEvents();
+  const selections = {
+    expected_version: plan.version,
+    locked_ids: [kept.id],
+    checklist_updates: [
+      { id: todos[0].id, status: "done", expected_status: "todo" },
+    ],
+  };
+  plan = await request(`trips/${tripId}/planning`, host, selections, "PATCH");
+  assert.equal(
+    (await request(`trips/${tripId}/planning-checklist`))[0].status,
+    "done",
+  );
+  assert.equal(await checklistEvents(), eventCount + 1);
+  await request(
+    `trips/${tripId}/planning`,
+    host,
+    {
+      ...selections,
+      expected_version: plan.version,
+      locked_ids: [],
+    },
+    "PATCH",
+    409,
+  );
+  const afterConflict = await request(`trips/${tripId}/planning`);
+  assert.equal(afterConflict.version, plan.version);
+  assert.deepEqual(afterConflict.locked_ids, [kept.id]);
+  assert.equal(await checklistEvents(), eventCount + 1);
+  console.log(
+    "PASS checkbox save: atomic changes, one committed task event and no events on conflict",
+  );
   console.log(
     "PASS accommodations: room totals, manual confirmation, permissions and optimistic versioning",
   );
