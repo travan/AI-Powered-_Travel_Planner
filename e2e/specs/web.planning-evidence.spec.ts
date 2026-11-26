@@ -294,7 +294,13 @@ test("missing translation reports failure once, retries explicitly and ignores a
       .first(),
   ).toBeVisible();
   await page.getByRole("button", { name: "VI", exact: true }).click();
+  const lateResponse = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/trips/${trip}/planning/translations`) &&
+      response.request().method() === "POST",
+  );
   release!();
+  await lateResponse;
   await expect(
     panel.getByRole("heading", { name: "Trở về chỗ ở", exact: true }),
   ).toBeVisible();
