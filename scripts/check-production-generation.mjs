@@ -17,7 +17,7 @@ export function validateCanaryPlan(plan, request) {
   assert.equal(plan.days?.length, request.num_days, "Wrong day count");
   assert.equal(plan.currency, request.currency, "Wrong currency");
   assert.ok(
-    Number.isFinite(plan.total_cost) && plan.total_cost > 0,
+    Number.isFinite(plan.total_cost) && plan.total_cost >= 0,
     "Invalid successful plan cost",
   );
   if (request.budget !== undefined && plan.total_cost > request.budget)
@@ -31,15 +31,109 @@ export function validateCanaryPlan(plan, request) {
       ),
       "Over-budget plan is missing an accurate warning",
     );
-  assert.equal(plan.budget_breakdown?.complete, true, "Incomplete budget");
   const breakdown = plan.budget_breakdown;
-  const costs = [
+  assert.equal(
+    typeof breakdown?.complete,
+    "boolean",
+    "Missing budget completeness",
+  );
+  const partial = !breakdown.complete;
+  const missing = breakdown.missing_items ?? [];
+  assert.ok(
+    Array.isArray(missing) &&
+      missing.every((label) => typeof label === "string" && label.trim()),
+    "Invalid missing-price list",
+  );
+  assert.equal(
+    new Set(missing).size,
+    missing.length,
+    "Duplicate missing-price entries",
+  );
+  if (partial) {
+    assert.ok(
+      missing.length > 0,
+      "Partial budget has no missing-price entries",
+    );
+    assert.ok(
+      plan.issues?.some(
+        (issue) =>
+          issue.code === "BUDGET_INCOMPLETE" && issue.severity === "warning",
+      ),
+      "Partial budget is missing its warning",
+    );
+  } else {
+    assert.equal(missing.length, 0, "Complete budget lists missing prices");
+    assert.ok(
+      !plan.issues?.some((issue) => issue.code === "BUDGET_INCOMPLETE"),
+      "Complete budget has an incomplete warning",
+    );
+  }
+  const categories = [
     "accommodation",
     "food",
     "activities",
     "transport",
     "contingency",
-  ].map((category) => breakdown[category]);
+  ];
+  const costs = categories.map((category) => breakdown[category]);
+  assert.ok(
+    Array.isArray(breakdown.items) && breakdown.items.length > 0,
+    "Missing budget line items",
+  );
+  const ids = new Set();
+  for (const item of breakdown.items) {
+    assert.ok(
+      typeof item.id === "string" && item.id && !ids.has(item.id),
+      "Invalid or duplicate budget item ID",
+    );
+    ids.add(item.id);
+    assert.ok(
+      categories.includes(item.category),
+      "Invalid budget item category",
+    );
+    if (item.amount === null) {
+      assert.ok(
+        partial && missing.includes(item.label),
+        "Unknown price is not disclosed",
+      );
+    } else {
+      assert.ok(
+        Number.isFinite(item.amount) && item.amount >= 0,
+        "Invalid budget item amount",
+      );
+    }
+  }
+  for (const category of categories) {
+    const subtotal = breakdown.items
+      .filter((item) => item.category === category)
+      .reduce((sum, item) => sum + (item.amount ?? 0), 0);
+    assert.ok(
+      Math.abs(subtotal - breakdown[category]) <= 1,
+      "Budget line items do not reconcile",
+    );
+  }
+  const pricedSubtotal = breakdown.items
+    .filter((item) => item.category !== "contingency")
+    .reduce((sum, item) => sum + (item.amount ?? 0), 0);
+  assert.ok(
+    breakdown.contingency === 0 ||
+      (pricedSubtotal > 0 &&
+        Math.abs(breakdown.contingency - Math.round(pricedSubtotal * 0.1)) <=
+          1),
+    "Contingency is not based on priced items",
+  );
+  const validatePrice = (price) => {
+    if (price?.amount === null) {
+      assert.ok(partial, "Complete budget contains an unknown price");
+    } else {
+      assert.ok(
+        Number.isFinite(price?.amount) && price.amount >= 0,
+        "Invalid item price",
+      );
+    }
+    if (price?.currency !== undefined)
+      assert.equal(price.currency, plan.currency, "Wrong item currency");
+  };
   assert.ok(
     costs.every((amount) => Number.isFinite(amount) && amount >= 0),
     "Invalid budget component",
@@ -134,10 +228,13 @@ export function validateCanaryPlan(plan, request) {
         activity.name?.trim() && activity.description?.trim(),
         "Missing activity content",
       );
-      assert.ok(
-        Number.isFinite(activity.price?.amount) && activity.price.amount >= 0,
-        "Unpriced activity",
-      );
+      validatePrice(activity.price);
+      if (activity.price.amount === null) {
+        assert.ok(activity.cost == null, "Unknown activity price was counted");
+        const item = breakdown.items.find((item) => item.id === activity.id);
+        if (item)
+          assert.equal(item.amount, null, "Unknown activity price was counted");
+      }
       if (activity.kind === "visit") {
         const venue = `${key(day.city)}:${key(activity.name)}`;
         assert.ok(!visited.has(venue), "Repeated sightseeing venue");
@@ -193,11 +290,12 @@ export function validateCanaryPlan(plan, request) {
       "Missing main travel connection",
     );
   }
-  for (const leg of legs)
-    assert.ok(
-      Number.isFinite(leg.price?.amount) && leg.price.amount >= 0,
-      "Unpriced main travel connection",
-    );
+  for (const leg of legs) validatePrice(leg.price);
+  for (const leg of legs) {
+    const item = breakdown.items.find((item) => item.id === leg.id);
+    if (leg.price.amount === null && item)
+      assert.equal(item.amount, null, "Unknown transport price was counted");
+  }
   if (request.planning.journey.return_to_origin)
     assert.ok(
       key(legs.at(-1)?.to).includes(key(origin)),
@@ -361,6 +459,12 @@ export async function runProductionCanary({
               `/api/itinerary/${job.itinerary_id}`,
             );
             const plan = result.itineraries?.[0];
+            Object.assign(row, {
+              budget_complete: plan?.budget_breakdown?.complete,
+              priced_subtotal: plan?.total_cost,
+              missing_price_count:
+                plan?.budget_breakdown?.missing_items?.length ?? 0,
+            });
             try {
               validateCanaryPlan(plan, test.request);
             } catch (error) {
