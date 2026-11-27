@@ -139,7 +139,7 @@ export class CatalogFirstPlanner {
     onUsage?: (entry: AiTokenUsage) => void;
   }) {
     const { job } = options;
-    const cacheKey = `v3:price-evidence:${generationKey(options.dto)}`;
+    const cacheKey = `v4:price-evidence:distinct-visits:${generationKey(options.dto)}`;
     let snapshot = await this.store.checkpoint<Partial<Snapshot>>(
       job.generation_id,
     );

@@ -1,3 +1,4 @@
+import { omitRepeatedVisits } from "./distinct-visits.js";
 import type { Activity, Itinerary, ScopedPrice } from "@travel/types";
 import * as types from "@travel/types";
 import {
@@ -142,18 +143,6 @@ export function assembleDay(snapshot: Snapshot, day: SlotDay) {
       },
     };
   });
-  const seen = new Set<string>();
-  for (const activity of activities.filter((a) => a.kind === "visit")) {
-    const identity = venueIdentity(activity.name);
-    if (seen.has(identity))
-      planningWarning(
-        snapshot,
-        "REPEATED_PLACE",
-        `Địa điểm ${activity.name} bị lặp; có thể thay bằng địa điểm khác.`,
-        `${activity.name} is repeated; consider another venue.`,
-      );
-    seen.add(identity);
-  }
   return {
     day_number: day.day,
     date: day.date,
@@ -235,7 +224,7 @@ export function completePlan(snapshot: Snapshot): Itinerary {
     num_days: input.num_days ?? 1,
     num_travelers: input.num_travelers,
     total_cost: 0,
-    days: snapshot.days,
+    days: structuredClone(snapshot.days),
     hotels,
     restaurants: [],
     suggestions: [],
@@ -295,6 +284,7 @@ export function completePlan(snapshot: Snapshot): Itinerary {
       per_day: 0,
     },
   };
+  const removedVisits = omitRepeatedVisits(plan.days);
   if (!snapshot.legs.length && cities.length === 1) {
     const local =
       snapshot.items[`${snapshot.destinations[0]!.selected}/local/daily`];
@@ -348,6 +338,16 @@ export function completePlan(snapshot: Snapshot): Itinerary {
     ...itineraryQuality(enriched, input),
   ];
   enriched.issues = [...(enriched.issues ?? []), ...quality];
+  if (removedVisits)
+    enriched.issues.push({
+      code: "GENERATED_VISITS_DEDUPLICATED",
+      severity: "warning",
+      params: { count: removedVisits },
+      message:
+        input.locale === "vi"
+          ? "Đã bỏ các lượt tham quan tự động bị lặp. Các khoảng trống được giữ để bạn bổ sung địa điểm sau khi kiểm tra."
+          : "Repeated generated sightseeing stops were omitted. Time is left open for you to add other venues after checking them.",
+    });
   const mealLimit = p.dining_preferences.per_person_budget;
   if (
     mealLimit !== undefined &&
@@ -423,8 +423,11 @@ export function completePlan(snapshot: Snapshot): Itinerary {
           ? "Một số địa điểm và giá là gợi ý AI chưa kiểm chứng; cần xác nhận trước khi đặt."
           : "Some places and prices are unverified AI suggestions; confirm before booking.",
     });
-  enriched.issues = [...enriched.issues, ...(snapshot.warnings ?? [])].map(
-    (issue) => ({ ...issue, severity: "warning" as const }),
-  );
+  enriched.issues = [
+    ...enriched.issues,
+    ...(snapshot.warnings ?? []).filter(
+      (issue) => issue.code !== "REPEATED_PLACE",
+    ),
+  ].map((issue) => ({ ...issue, severity: "warning" as const }));
   return enriched;
 }

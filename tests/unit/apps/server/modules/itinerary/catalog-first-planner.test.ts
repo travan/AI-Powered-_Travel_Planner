@@ -34,7 +34,7 @@ function fixture() {
 }
 
 describe("catalog-first generation v2", () => {
-  it("persists the recorded Mu Cang Chai response despite repeated venues", async () => {
+  it("omits repeated visits from the recorded Mu Cang Chai response", async () => {
     const { input, cities, dto } = fixture();
     input.cities = ["mu-cang-chai"];
     input.planning!.journey.destinations = input.cities;
@@ -74,8 +74,14 @@ describe("catalog-first generation v2", () => {
     expect(result.itinerary_id).toBe("displayable-plan");
     expect(result.result.days).toHaveLength(10);
     expect(result.result.issues).toContainEqual(
-      expect.objectContaining({ code: "REPEATED_PLACE", severity: "warning" }),
+      expect.objectContaining({ code: "GENERATED_VISITS_DEDUPLICATED", severity: "warning" }),
     );
+    const names = result.result.days.flatMap(day => day.activities.filter(activity => activity.kind === "visit").map(activity => `${day.city_slug}:${activity.name}`));
+    expect(new Set(names).size).toBe(names.length);
+    // Checkpoint rows remain unchanged; completion normalizes them on every resume.
+    const checkpointDays = structuredClone(snapshot.days);
+    expect(completePlan(snapshot).days).toEqual(completePlan(snapshot).days);
+    expect(snapshot.days).toEqual(checkpointDays);
     expect(repository.createComplete).toHaveBeenCalledOnce();
     expect(store.once).toHaveBeenCalledOnce();
   });
@@ -415,7 +421,7 @@ describe("catalog-first generation v2", () => {
     duplicate.days[1]!.activities.find((a) => a.kind === "visit")!.name =
       first.name;
     expect(completePlan(duplicate).issues).toContainEqual(
-      expect.objectContaining({ code: "REPEATED_PLACE", severity: "warning" }),
+      expect.objectContaining({ code: "GENERATED_VISITS_DEDUPLICATED", severity: "warning" }),
     );
   });
 

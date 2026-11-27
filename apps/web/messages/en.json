@@ -997,6 +997,7 @@
     "t95da61519ac7": "Saving your itinerary"
   },
   "issues": {
+    "GENERATED_VISITS_DEDUPLICATED": "Repeated generated sightseeing stops were omitted. Time is left open for you to add other venues after checking them.",
     "JOURNEY_DAY_ORDER": "The daily schedule does not cover the requested stops in order. Generate it again.",
     "JOURNEY_LEG_MISSING": "Missing the leg from {from} to {to}. Generate it again.",
     "ORIGIN_REQUIRED": "Choose an origin to plan the outbound and return journeys.",
