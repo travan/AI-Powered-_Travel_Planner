@@ -115,6 +115,7 @@ export default defineConfig({
                   "**/web.full-flow.spec.ts",
                   "**/web.full-flow.screenshots.spec.ts",
                   "**/web.trip-workspace.ui.spec.ts",
+                  "**/web.planning-evidence.spec.ts",
                   "**/web.trips.spec.ts",
                   "**/web.nav.spec.ts",
                 ]
@@ -129,6 +130,7 @@ export default defineConfig({
                   "**/web.full-flow.spec.ts",
                   "**/web.full-flow.screenshots.spec.ts",
                   "**/web.trip-workspace.ui.spec.ts",
+                  "**/web.planning-evidence.spec.ts",
                   "**/web.trips.spec.ts",
                   "**/web.nav.spec.ts",
                 ],
@@ -141,6 +143,7 @@ export default defineConfig({
             name: "web-mobile-responsive",
             testMatch: [
               "**/web.trip-workspace.ui.spec.ts",
+              "**/web.planning-evidence.spec.ts",
               "**/web.planner.spec.ts",
             ],
             use: {

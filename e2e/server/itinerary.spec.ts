@@ -68,6 +68,11 @@ test("Qwen response is normalized, persisted, catalogued, saved idempotently and
   expect(generated.status).toBe("cached");
   expect(generated.cache_hit).toBe(false);
   expect(generated.result.days[0].activities[0].name).toBe("Senso-ji");
+  // Provider numbers have no independently verified price evidence.
+  expect(generated.result.days[0].activities[0].cost).toBeNull();
+  expect(generated.result.total_cost).toBe(0);
+  expect(generated.result.budget_breakdown.complete).toBe(false);
+  expect(generated.result.budget_breakdown.missing_items.length).toBeGreaterThan(0);
   expect(generated.result.ai_usage).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
