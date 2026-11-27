@@ -225,7 +225,7 @@ describe.each(["city", "country"] as const)("worldwide %s requests", (kind) => {
         ),
       ).toBe(true);
       expect(payload.messages[1].content).toContain(
-        "Budget allocation is guidance for choosing options, never evidence of their prices",
+        "Prioritize total_group_budget when selecting options",
       );
       expect(s.cityService.remember).not.toHaveBeenCalled();
     },
