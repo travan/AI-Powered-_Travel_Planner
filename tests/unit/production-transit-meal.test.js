@@ -31,6 +31,7 @@ function sample() {
         activities: 0,
         transport: 2,
         contingency: 0,
+        items: [{ id: "transport", category: "transport", label: "Main travel", amount: 2 }],
       },
       days: [
         {

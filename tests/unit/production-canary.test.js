@@ -18,7 +18,7 @@ describe("production generation gate", () => {
     }, { num_days: 0, currency: "VND", budget: 100 })).toThrow("Over-budget plan is missing an accurate warning");
   });
 
-  it.each([false, true])("runs exactly six fresh jobs and accepts complete results with accurate budget warnings (overBudget=%s)", async (overBudget) => {
+  it.each([[false, false], [true, false], [false, true]])("runs exactly six fresh jobs and validates budget disclosure (overBudget=%s, partial=%s)", async (overBudget, partial) => {
     vi.stubEnv("PLANNING_CANARY_EMAIL", "ci@example.test");
     vi.stubEnv("PLANNING_CANARY_PASSWORD", "test-password");
     const directory = await fs.mkdtemp(
@@ -152,6 +152,7 @@ describe("production generation gate", () => {
                 activities: 100000,
                 transport: 100000,
                 contingency: 0,
+                items: Object.entries({ accommodation: total - 500000, food: 300000, activities: 100000, transport: 100000, contingency: 0 }).map(([category, amount]) => ({id: category, category, label: category, amount})),
               },
               transport_summary: stops.slice(1).map((to, index) => ({
                 from: stops[index],
@@ -161,6 +162,24 @@ describe("production generation gate", () => {
             },
           ],
         };
+      }
+      if (partial && result?.itineraries) {
+        const plan = result.itineraries[0];
+        plan.total_cost = 0;
+        plan.issues = [{ code: "BUDGET_INCOMPLETE", severity: "warning" }];
+        const breakdown = plan.budget_breakdown;
+        breakdown.complete = false;
+        breakdown.total = 0;
+        for (const item of breakdown.items) {
+          item.amount = item.category === "contingency" ? 0 : null;
+          breakdown[item.category] = 0;
+        }
+        breakdown.missing_items = breakdown.items
+          .filter((item) => item.amount === null)
+          .map((item) => item.label);
+        for (const activity of plan.days.flatMap((day) => day.activities))
+          activity.price.amount = null;
+        for (const leg of plan.transport_summary) leg.price.amount = null;
       }
       return new Response(JSON.stringify(result));
     });
@@ -182,6 +201,8 @@ describe("production generation gate", () => {
           .filter((row) => row.pipeline === 2)
           .every((row) => row.status === "complete"),
       ).toBe(true);
+      expect(rows.filter(row => row.pipeline === 2).every(row => row.budget_complete === !partial)).toBe(true);
+      if (partial) expect(rows.filter(row => row.pipeline === 2).every(row => row.priced_subtotal === 0 && row.missing_price_count > 0)).toBe(true);
       expect(
         rows
           .filter((row) => row.pipeline === 1)
