@@ -337,6 +337,8 @@ export function completePlan(snapshot: Snapshot): Itinerary {
     ...itineraryRouteIssues(enriched, input, cities),
     ...itineraryQuality(enriched, input),
   ];
+  if (quality.some((issue) => issue.code === "PLACE_NAME_UNSPECIFIC"))
+    generationError("PLANNING_DATA_INSUFFICIENT", "proposal_name_unspecific");
   enriched.issues = [...(enriched.issues ?? []), ...quality];
   if (removedVisits)
     enriched.issues.push({

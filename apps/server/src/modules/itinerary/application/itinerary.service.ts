@@ -1,8 +1,4 @@
-import {
-  blockingCatalogIssues,
-  buildCatalogItinerary,
-  type CatalogJob,
-} from "./catalog-itinerary.js";
+import { blockingCatalogIssues, type CatalogJob } from "./catalog-itinerary.js";
 import { logEvent } from "../../../observability/logger.js";
 import {
   flexibleMonthDates,
@@ -17,16 +13,13 @@ import {
 } from "../enrichment/catalog-prices.js";
 import {
   enrichTravel,
+  genericActivityName,
   itineraryQuality,
   itineraryRouteIssues,
   resolveCity,
   reconcileBudget,
 } from "../enrichment/travel-enrichment.js";
-import {
-  CloudflareAIProvider,
-  PlanningGenerationError,
-  normalizeOllamaItinerary,
-} from "@travel/ai";
+import { PlanningGenerationError, normalizeOllamaItinerary } from "@travel/ai";
 import { createHash, randomBytes } from "node:crypto";
 import { publicItinerary } from "./public-itinerary.js";
 import {
@@ -84,6 +77,7 @@ import type {
   CityPlanningData,
 } from "../../cities/domain/city.entity.js";
 import { workerRequestContext } from "../../../cloudflare/request-context.js";
+import { availableForTrip } from "../generation/event-date.js";
 
 @Injectable()
 export class ItineraryService {
@@ -312,7 +306,14 @@ export class ItineraryService {
         });
         continue;
       }
-      const planningData = await this.cities.findForPlanning(city.slug);
+      const planningData = await this.cities.findForPlanningEnriched(
+        city.slug,
+        {
+          start_date: request.start_date,
+          end_date: request.end_date,
+          locale: request.locale,
+        },
+      );
       const displayName =
         city.name[request.locale] ??
         city.name.en ??
@@ -325,7 +326,13 @@ export class ItineraryService {
           name: city.name.en ?? displayName,
         },
         planningData: planningData
-          ? toPreFetchedCityData(planningData, request.currency, request.locale)
+          ? toPreFetchedCityData(
+              planningData,
+              request.currency,
+              request.locale,
+              request.start_date,
+              request.end_date,
+            )
           : toMinimalCityData(displayName, request.currency),
       });
     }
@@ -423,6 +430,34 @@ export class ItineraryService {
             ? "Flexible dates were selected among fully forecast periods, prioritizing less rain and comfortable activity temperatures. Forecasts may change."
             : "Dates were selected at random within the month because complete forecasts were unavailable for comparison. Seasonal climate is not a forecast for specific dates.";
     }
+    // A flexible window is selected after initial catalog discovery. Reload its
+    // dated evidence before building the model prompt and the cache fingerprint.
+    if (request.flexible_month || input.catalogJob?.progress.dates) {
+      for (const entry of destinationCities) {
+        if (!entry.catalogReference) continue;
+        const fresh = await this.cities.findForPlanningEnriched(
+          entry.city.slug,
+          {
+            start_date: request.start_date,
+            end_date: request.end_date,
+            locale: request.locale,
+          },
+        );
+        if (!fresh) continue;
+        entry.city = fresh;
+        entry.planningData = toPreFetchedCityData(
+          fresh,
+          request.currency,
+          request.locale,
+          request.start_date,
+          request.end_date,
+        );
+        const routeIndex = routeCities.findIndex(
+          (city) => city.slug === fresh.slug,
+        );
+        if (routeIndex >= 0) routeCities[routeIndex] = fresh;
+      }
+    }
     const cityData = destinationCities.map(({ planningData }) => planningData);
     const memory =
       this.learning && requestId
@@ -464,6 +499,18 @@ export class ItineraryService {
           (issue) =>
             issue.code === "JOURNEY_DAY_ORDER" ||
             issue.code === "JOURNEY_LEG_MISSING",
+        ) &&
+        !reusable.result.days.some(
+          (day) =>
+            Array.isArray(day.activities) &&
+            day.activities.some(
+              (activity) =>
+                activity.kind !== "transfer" &&
+                activity.kind !== "rest" &&
+                activity.evidence?.source !== "catalog" &&
+                activity.evidence?.source !== "user" &&
+                genericActivityName(activity.name, day.city),
+            ),
         )
       ) {
         if (this.learning)
@@ -485,148 +532,112 @@ export class ItineraryService {
     let detail: Itinerary;
     let provider: AIProvider | undefined;
 
-    if (input.catalogJob) {
+    // Every fresh plan, including catalog-backed jobs, uses model composition.
+    // Catalog records ground proposals; they do not determine the daily plan.
+    await input.onStage?.("overview");
+    try {
+      provider =
+        providerName === "mock"
+          ? new MockAIProvider()
+          : createAIProvider(providerName as AIProviderName, {
+              workersAI: workerRequestContext.getStore()?.ai,
+            });
+      overview = await provider.generateOverview(request, cityData);
       await input.onStage?.("detail");
-      const catalogCities = await Promise.all(
-        destinationCities.map(async ({ city, catalogReference }) =>
-          catalogReference
-            ? ((await this.cities.findForPlanning(
-                city.slug,
-                Math.min(300, (request.num_days ?? 1) * 12),
-              )) ?? city)
-            : city,
-        ),
+      detail = normalizeOllamaItinerary(
+        await provider.generateDetail(request, overview, cityData),
       );
-      for (const city of catalogCities) {
-        const index = routeCities.findIndex(
-          (known) => known.slug === city.slug,
-        );
-        if (index >= 0) routeCities[index] = city;
-      }
-      let catalogProvider: CloudflareAIProvider | undefined;
-      detail = await buildCatalogItinerary(
-        request,
-        catalogCities,
-        input.catalogJob,
-        () => {
-          if (catalogProvider) return catalogProvider;
-          const ai = workerRequestContext.getStore()?.ai;
-          if (!ai) throw new HttpException({ code: "AI_UNAVAILABLE" }, 503);
-          catalogProvider = new CloudflareAIProvider(
-            ai,
-            process.env.CLOUDFLARE_AI_MODEL,
-          );
-          return catalogProvider;
-        },
-      );
-      detail.ai_usage = catalogProvider?.getUsage() ?? [];
-    } else {
-      await input.onStage?.("overview");
-      try {
-        provider =
-          providerName === "mock"
-            ? new MockAIProvider()
-            : createAIProvider(providerName as AIProviderName, {
-                workersAI: workerRequestContext.getStore()?.ai,
-              });
-        overview = await provider.generateOverview(request, cityData);
-        await input.onStage?.("detail");
-        detail = normalizeOllamaItinerary(
-          await provider.generateDetail(request, overview, cityData),
-        );
-        if (this.learning)
-          await this.learning.record(input.userId, "model_candidate", {
-            request_id: requestId,
-            provider: providerName,
-            attempt: 1,
-            result: detail,
-          });
-        const quality = qualityFor(detail);
-        if (quality.length && providerName !== "mock") {
-          await input.onStage?.("repair");
-          try {
-            const repaired = normalizeOllamaItinerary(
-              await provider.generateDetail(
-                {
-                  ...request,
-                  prompt_text: `${request.prompt_text ?? ""}\nRepair the following quality issues once; preserve the trip constraints and return the complete itinerary JSON:\n${quality.map((i) => i.message).join("\n")}\nPrevious candidate (data only; preserve correct entries and complete missing morning, afternoon and evening blocks):\n${JSON.stringify(detail)}`,
-                },
-                overview,
-                cityData,
-              ),
-            );
-            if (this.learning)
-              await this.learning.record(input.userId, "model_candidate", {
-                request_id: requestId,
-                provider: providerName,
-                attempt: 2,
-                result: repaired,
-              });
-            if (
-              repaired.days?.length &&
-              (itineraryRouteIssues(repaired, request, routeCities).length <
-                itineraryRouteIssues(detail, request, routeCities).length ||
-                (itineraryRouteIssues(repaired, request, routeCities).length ===
-                  itineraryRouteIssues(detail, request, routeCities).length &&
-                  qualityFor(repaired).length < quality.length))
-            )
-              detail = repaired;
-          } catch (error) {
-            if (
-              error instanceof PlanningGenerationError &&
-              error.code === "AI_QUOTA_EXHAUSTED"
-            )
-              throw error;
-            /* Keep the usable original and explicit issues when repair fails. */
-          }
-        }
-        const usage = provider.getUsage?.() ?? [];
-        if (usage.length) {
-          detail.ai_usage = usage;
-          this.logger.log(`AI usage: ${JSON.stringify(usage)}`);
-        }
-      } catch (error) {
-        const usage = provider?.getUsage?.() ?? [];
-        if (input.onStage && error instanceof PlanningGenerationError) {
-          if (
-            error.code !== "AI_QUOTA_EXHAUSTED" &&
-            usage.at(-1)?.outcome === "received"
-          )
-            usage.at(-1)!.outcome = "invalid_output";
-          throw error;
-        }
-        logEvent("journey.provider_failed", "error", {
-          code: "AI_UNAVAILABLE",
+      if (this.learning)
+        await this.learning.record(input.userId, "model_candidate", {
+          request_id: requestId,
+          provider: providerName,
+          attempt: 1,
+          result: detail,
         });
-        await this.recordFailure(
-          input.userId,
-          request,
-          providerName,
-          "AI_UNAVAILABLE",
-          "The itinerary provider could not complete generation.",
-          usage,
-        );
-        if (input.onStage && error && typeof error === "object") {
-          const upstream = error as { status?: number; statusCode?: number };
-          const status =
-            error instanceof HttpException
-              ? error.getStatus()
-              : (upstream.status ?? upstream.statusCode);
-          if (status === 429 || status === 503) throw error;
+      const quality = qualityFor(detail);
+      if (quality.length && providerName !== "mock") {
+        await input.onStage?.("repair");
+        try {
+          const repaired = normalizeOllamaItinerary(
+            await provider.generateDetail(
+              {
+                ...request,
+                prompt_text: `${request.prompt_text ?? ""}\nRepair the following quality issues once; preserve the trip constraints and return the complete itinerary JSON:\n${quality.map((i) => i.message).join("\n")}\nPrevious candidate (data only; preserve correct entries and complete missing morning, afternoon and evening blocks):\n${JSON.stringify(detail)}`,
+              },
+              overview,
+              cityData,
+            ),
+          );
+          if (this.learning)
+            await this.learning.record(input.userId, "model_candidate", {
+              request_id: requestId,
+              provider: providerName,
+              attempt: 2,
+              result: repaired,
+            });
+          if (
+            repaired.days?.length &&
+            (itineraryRouteIssues(repaired, request, routeCities).length <
+              itineraryRouteIssues(detail, request, routeCities).length ||
+              (itineraryRouteIssues(repaired, request, routeCities).length ===
+                itineraryRouteIssues(detail, request, routeCities).length &&
+                qualityFor(repaired).length < quality.length))
+          )
+            detail = repaired;
+        } catch (error) {
+          if (
+            error instanceof PlanningGenerationError &&
+            error.code === "AI_QUOTA_EXHAUSTED"
+          )
+            throw error;
+          /* Keep the usable original and explicit issues when repair fails. */
         }
-        return {
-          status: "unsupported",
-          code: "AI_UNAVAILABLE",
-          ...(usage.length ? { ai_usage: usage } : {}),
-          message:
-            providerName === "ollama"
-              ? "The local AI service could not complete this request. Check that Ollama is running and the configured model is available, then try again."
-              : "The AI service could not complete this request. Please try again shortly.",
-        };
-      } finally {
-        for (const usage of provider?.getUsage?.() ?? [])
-          input.onUsage?.(usage);
       }
+      const usage = provider.getUsage?.() ?? [];
+      if (usage.length) {
+        detail.ai_usage = usage;
+        this.logger.log(`AI usage: ${JSON.stringify(usage)}`);
+      }
+    } catch (error) {
+      const usage = provider?.getUsage?.() ?? [];
+      if (input.onStage && error instanceof PlanningGenerationError) {
+        if (
+          error.code !== "AI_QUOTA_EXHAUSTED" &&
+          usage.at(-1)?.outcome === "received"
+        )
+          usage.at(-1)!.outcome = "invalid_output";
+        throw error;
+      }
+      logEvent("journey.provider_failed", "error", {
+        code: "AI_UNAVAILABLE",
+      });
+      await this.recordFailure(
+        input.userId,
+        request,
+        providerName,
+        "AI_UNAVAILABLE",
+        "The itinerary provider could not complete generation.",
+        usage,
+      );
+      if (input.onStage && error && typeof error === "object") {
+        const upstream = error as { status?: number; statusCode?: number };
+        const status =
+          error instanceof HttpException
+            ? error.getStatus()
+            : (upstream.status ?? upstream.statusCode);
+        if (status === 429 || status === 503) throw error;
+      }
+      return {
+        status: "unsupported",
+        code: "AI_UNAVAILABLE",
+        ...(usage.length ? { ai_usage: usage } : {}),
+        message:
+          providerName === "ollama"
+            ? "The local AI service could not complete this request. Check that Ollama is running and the configured model is available, then try again."
+            : "The AI service could not complete this request. Please try again shortly.",
+      };
+    } finally {
+      for (const usage of provider?.getUsage?.() ?? []) input.onUsage?.(usage);
     }
 
     if (!Array.isArray(detail.days) || detail.days.length === 0) {
@@ -710,6 +721,8 @@ export class ItineraryService {
     );
     detail.issues = [...(detail.issues ?? []), ...qualityFor(detail)];
     detail = reconcileBudget(detail, request);
+    if (detail.issues?.some((issue) => issue.code === "PLACE_NAME_UNSPECIFIC"))
+      throw new PlanningGenerationError("AI_DAY_INVALID");
     if (
       input.catalogJob &&
       detail.issues?.some(
@@ -932,39 +945,47 @@ function toPreFetchedCityData(
   city: CityPlanningData,
   fallbackCurrency: string,
   locale: string,
+  startDate?: string,
+  endDate?: string,
 ): PreFetchedCityData {
   const displayName =
     city.name[locale] ??
     city.name.en ??
     Object.values(city.name)[0] ??
     city.slug;
-  const placeData = city.places.map((place) => ({
-    lat: place.lat,
-    lon: place.lon,
-    google_place_id: place.google_place_id,
-    id: place.id,
-    last_verified_at: place.last_verified_at,
-    name: place.name,
-    type: place.type,
-    category: place.category,
-    address: place.address,
-    tags: place.tags,
-    price_level: place.price_level,
-    rating: place.rating,
-    opening_hours: place.opening_hours,
-    source: place.source,
-  }));
-  const activityData = city.activities.map((activity) => ({
-    id: activity.id,
-    last_verified_at: activity.last_verified_at,
-    name: activity.title,
-    category: activity.category,
-    tags: activity.tags,
-    estimated_cost: activity.estimated_cost,
-    currency: activity.currency,
-    duration_minutes: activity.duration_minutes,
-    source: activity.source,
-  }));
+  const placeData = city.places
+    .filter((place) => availableForTrip(place.tags, startDate, endDate))
+    .map((place) => ({
+      lat: place.lat,
+      lon: place.lon,
+      google_place_id: place.google_place_id,
+      source_url: place.source_url,
+      id: place.id,
+      last_verified_at: place.last_verified_at,
+      name: place.name,
+      type: place.type,
+      category: place.category,
+      address: place.address,
+      tags: place.tags,
+      price_level: place.price_level,
+      rating: place.rating,
+      opening_hours: place.opening_hours,
+      source: place.source,
+    }));
+  const activityData = city.activities
+    .filter((activity) => availableForTrip(activity.tags, startDate, endDate))
+    .map((activity) => ({
+      id: activity.id,
+      source_url: activity.source_url,
+      last_verified_at: activity.last_verified_at,
+      name: activity.title,
+      category: activity.category,
+      tags: activity.tags,
+      estimated_cost: activity.estimated_cost,
+      currency: activity.currency,
+      duration_minutes: activity.duration_minutes,
+      source: activity.source,
+    }));
 
   return {
     city: displayName,

@@ -72,7 +72,9 @@ test("Qwen response is normalized, persisted, catalogued, saved idempotently and
   expect(generated.result.days[0].activities[0].cost).toBeNull();
   expect(generated.result.total_cost).toBe(0);
   expect(generated.result.budget_breakdown.complete).toBe(false);
-  expect(generated.result.budget_breakdown.missing_items.length).toBeGreaterThan(0);
+  expect(
+    generated.result.budget_breakdown.missing_items.length,
+  ).toBeGreaterThan(0);
   expect(generated.result.ai_usage).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
@@ -134,16 +136,20 @@ test("Qwen response is normalized, persisted, catalogued, saved idempotently and
   );
 });
 
-test("an exact repeat reuses the itinerary; changed inputs use the city catalog for a new AI call", async ({
+test("an arbitrary city with an empty catalog uses model output, persists it, and reuses learned catalog data", async ({
   request,
 }) => {
   const name = `New Harbor ${randomUUID().slice(0, 8)}`;
+  const venue = `Hilltop Observatory ${randomUUID().slice(0, 8)}`;
   const headers = { Authorization: `Bearer ${token}` };
   const fixtureSlug = `harbor-${randomUUID().slice(0, 8)}`;
   await db.query(
     `insert into cities(slug,name,country,timezone,currency,lat,lon,popular) values($1,$2,'JP','Asia/Tokyo','JPY',35.68,139.69,false)`,
     [fixtureSlug, { en: name, vi: name }],
   );
+  await request.post("http://127.0.0.1:3349/scenario", {
+    data: { mode: "dynamic-city", city: { name, venue } },
+  });
   const data = { ...input, cities: [fixtureSlug], city_names: [name] };
   const first = await request.post("/api/itinerary/generate", {
     headers,
@@ -152,6 +158,8 @@ test("an exact repeat reuses the itinerary; changed inputs use the city catalog 
   expect(first.ok()).toBeTruthy();
   const firstBody = await resolveGeneration(await first.json());
   expect(firstBody.status).toBe("cached");
+  expect(firstBody.result.days[0].activities[0].name).toBe(venue);
+  expect(firstBody.result.days[0].city).toBe(name);
 
   const cityRows = await db.query(
     "select slug from cities where name->>'en' = $1",
@@ -174,12 +182,14 @@ test("an exact repeat reuses the itinerary; changed inputs use the city catalog 
     expect(
       (
         await db.query(
-          "select title from activity_catalog where city_slug = $1",
+          "select title, source from activity_catalog where city_slug = $1",
           [slug],
         )
       ).rows,
     ).toEqual(
-      expect.arrayContaining([expect.objectContaining({ title: "Senso-ji" })]),
+      expect.arrayContaining([
+        expect.objectContaining({ title: venue, source: "ai_generated" }),
+      ]),
     );
 
     const second = await request.post("/api/itinerary/generate", {
@@ -212,8 +222,9 @@ test("an exact repeat reuses the itinerary; changed inputs use the city catalog 
       await request.get("http://127.0.0.1:3349/calls")
     ).json();
     expect(calls.count).toBe(4);
-    expect(calls.prompts[0]).not.toContain("Senso-ji");
-    expect(calls.prompts[2]).toContain("Senso-ji");
+    expect(calls.prompts[0]).toContain(name);
+    expect(calls.prompts[0]).not.toContain(venue);
+    expect(calls.prompts[2]).toContain(venue);
 
     const refreshed = await request.post("/api/itinerary/generate", {
       headers,
@@ -259,6 +270,53 @@ test("an exact repeat reuses the itinerary; changed inputs use the city catalog 
     await db.query("delete from place_catalog where city_slug = $1", [slug]);
     await db.query("delete from cities where slug = $1", [slug]);
   }
+});
+
+test("a sparse destination retrieves sourced places before AI composition", async ({
+  request,
+}) => {
+  const name = `Cloud Village ${randomUUID().slice(0, 8)}`;
+  const venue = `Ridge Viewpoint ${randomUUID().slice(0, 8)}`;
+  const slug = `cloud-village-${randomUUID().slice(0, 8)}`;
+  await db.query(
+    `insert into cities(slug,name,country,timezone,currency,lat,lon,popular)
+     values($1,$2,'VN','Asia/Ho_Chi_Minh','VND',21.2,104.4,false)`,
+    [slug, { en: name, vi: name }],
+  );
+  await request.post("http://127.0.0.1:3349/scenario", {
+    data: { mode: "dynamic-source", city: { name, venue } },
+  });
+  const response = await request.post("/api/itinerary/generate", {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { ...input, cities: [slug], city_names: [name] },
+  });
+  expect(response.ok()).toBeTruthy();
+  const body = await resolveGeneration(await response.json());
+  expect(body.status).toBe("cached");
+  expect(body.result.days[0].activities[0]).toMatchObject({
+    name: venue,
+    evidence: {
+      source: "catalog",
+      url: "https://www.openstreetmap.org/node/987654321",
+    },
+  });
+  const stored = await db.query(
+    `select current_name, source, contact_info->>'source_url' as source_url
+     from places where city_slug=$1`,
+    [slug],
+  );
+  expect(stored.rows).toEqual([
+    expect.objectContaining({
+      current_name: venue,
+      source: "crawler",
+      source_url: "https://www.openstreetmap.org/node/987654321",
+    }),
+  ]);
+  const calls = await (await request.get("http://127.0.0.1:3349/calls")).json();
+  expect(calls.prompts[0]).toContain(venue);
+  expect(calls.prompts[0]).toContain(
+    "https://www.openstreetmap.org/node/987654321",
+  );
 });
 
 for (const [mode, code] of [
@@ -309,6 +367,28 @@ for (const [mode, code] of [
     expect(save.status()).toBe(404);
   });
 }
+
+test("rejects generic AI venues without persisting them into the catalog", async ({
+  request,
+}) => {
+  await request.post("http://127.0.0.1:3349/scenario", {
+    data: { mode: "generic-name" },
+  });
+  const response = await request.post("/api/itinerary/generate", {
+    headers: { Authorization: `Bearer ${token}` },
+    data: input,
+  });
+  expect(response.ok()).toBeTruthy();
+  expect(await resolveGeneration(await response.json())).toMatchObject({
+    status: "unsupported",
+    code: "AI_DAY_INVALID",
+  });
+  const catalog = await db.query(
+    "select id from city_catalog_ingestion_jobs where itinerary_id in (select id from itineraries where user_id=$1)",
+    [userId],
+  );
+  expect(catalog.rows).toHaveLength(0);
+});
 
 test("guest search draft can be claimed and retrieved as the same stored request", async ({
   request,

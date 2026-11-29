@@ -117,4 +117,42 @@ export class CitiesService {
       ? this.cities.findForPlanning(value)
       : this.cities.findForPlanning(value, catalogLimit);
   }
+
+  async findForPlanningEnriched(
+    value: string,
+    options: {
+      start_date?: string;
+      end_date?: string;
+      locale?: string;
+      catalogLimit?: number;
+    } = {},
+  ): Promise<CityPlanningData | null> {
+    const city = await this.findForPlanning(value, options.catalogLimit);
+    if (!city || !this.lookup) return city;
+    const fresh = city.places.filter(
+      (place) =>
+        place.source !== "ai_generated" &&
+        place.source !== "user_added" &&
+        Number.isFinite(Date.parse(place.last_verified_at ?? "")) &&
+        Date.parse(place.last_verified_at!) <= Date.now() &&
+        Date.now() - Date.parse(place.last_verified_at!) < 180 * 86_400_000,
+    );
+    const sights = fresh.filter((place) => place.type === "attraction").length;
+    const dining = fresh.filter((place) =>
+      ["restaurant", "cafe"].includes(place.type),
+    ).length;
+    if (fresh.length >= 8 && sights >= 2 && dining >= 2) return city;
+    try {
+      const updated = await this.lookup.enrichPlaces(city);
+      return updated
+        ? await this.findForPlanning(city.slug, options.catalogLimit)
+        : city;
+    } catch (error) {
+      console.warn("CITY_PLACE_ENRICHMENT_UNAVAILABLE", {
+        city: city.slug,
+        reason: error instanceof Error ? error.name : "unknown",
+      });
+      return city;
+    }
+  }
 }

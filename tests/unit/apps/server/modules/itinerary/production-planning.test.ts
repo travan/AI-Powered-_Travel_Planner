@@ -35,6 +35,7 @@ function scenario(mode: "healthy" | "repair" | "invalid") {
       popular: false,
     })),
     findForPlanning: vi.fn().mockResolvedValue(null),
+    findForPlanningEnriched: vi.fn().mockResolvedValue(null),
   };
   let firstDay = true;
   const run = vi.fn(async (_model: string, payload: Record<string, any>) => {

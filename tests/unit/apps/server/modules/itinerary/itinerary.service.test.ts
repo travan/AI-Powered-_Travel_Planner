@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ItineraryService } from "../../../../../../apps/server/src/modules/itinerary/application/itinerary.service";
 import type { ItineraryRepository } from "../../../../../../apps/server/src/modules/itinerary/domain/itinerary.repository";
 import type { CitiesService } from "../../../../../../apps/server/src/modules/cities/application/cities.service";
@@ -9,6 +9,7 @@ import { workerRequestContext } from "../../../../../../apps/server/src/cloudfla
 const { BadRequestException, ServiceUnavailableException } = createRequire(
   new URL("../../../../../../apps/server/package.json", import.meta.url),
 )("@nestjs/common");
+afterEach(() => vi.unstubAllEnvs());
 
 function createRepository(
   saveAsTrip: ItineraryRepository["saveAsTrip"],
@@ -36,6 +37,7 @@ function createCitiesService(): CitiesService {
       popular: false,
     })),
     findForPlanning: vi.fn().mockResolvedValue(null),
+    findForPlanningEnriched: vi.fn().mockResolvedValue(null),
   } as unknown as CitiesService;
 }
 
@@ -43,16 +45,23 @@ it("looks up every selected destination even if display names are incomplete", a
   const cities = createCitiesService();
   const lookupError = new Error("stop after the second lookup");
   const lookup = vi.mocked(cities.remember);
-  lookup.mockImplementationOnce(createCitiesService().remember)
+  lookup
+    .mockImplementationOnce(createCitiesService().remember)
     .mockRejectedValueOnce(lookupError);
   const service = new ItineraryService(createRepository(vi.fn()), cities);
-  await expect(service.generate({
-    userId: "user-1",
-    dto: {
-      cities: ["busan", "seoul"], city_names: ["Busan"], num_days: 10,
-      currency: "VND", trip_style: "mixed", num_travelers: 2,
-    },
-  })).rejects.toBe(lookupError);
+  await expect(
+    service.generate({
+      userId: "user-1",
+      dto: {
+        cities: ["busan", "seoul"],
+        city_names: ["Busan"],
+        num_days: 10,
+        currency: "VND",
+        trip_style: "mixed",
+        num_travelers: 2,
+      },
+    }),
+  ).rejects.toBe(lookupError);
   expect(lookup).toHaveBeenNthCalledWith(1, "Busan", "busan");
   expect(lookup).toHaveBeenNthCalledWith(2, "seoul", "seoul");
 });
@@ -60,32 +69,49 @@ it("looks up every selected destination even if display names are incomplete", a
 it.each([
   new ServiceUnavailableException(),
   new BadRequestException({ code: "CITY_UNRESOLVED" }),
-])("sends a restored destination to Workers AI when city lookup fails", async (lookupError) => {
-  const cities = createCitiesService();
-  vi.mocked(cities.remember).mockRejectedValue(lookupError);
-  const planning = createPlanningCriteria();
-  planning.journey.origin = { label: "Hà Nội", source: "manual" };
-  planning.journey.destinations = ["seoul"];
-  const stop = new Error("stop at the first AI call");
-  const run = vi.fn().mockRejectedValue(stop);
-  const service = new ItineraryService(createRepository(vi.fn()), cities);
+])(
+  "sends a restored destination to Workers AI when city lookup fails",
+  async (lookupError) => {
+    vi.stubEnv("AI_PROVIDER", "cloudflare");
+    const cities = createCitiesService();
+    vi.mocked(cities.remember).mockRejectedValue(lookupError);
+    const planning = createPlanningCriteria();
+    planning.journey.origin = { label: "Hà Nội", source: "manual" };
+    planning.journey.destinations = ["seoul"];
+    const stop = new Error("stop at the first AI call");
+    const run = vi.fn().mockRejectedValue(stop);
+    const service = new ItineraryService(createRepository(vi.fn()), cities);
 
-  await expect(workerRequestContext.run({ pool: {} as never, ai: { run } }, () => service.generate({
-    userId: "user-1",
-    dto: {
-      cities: ["seoul"], city_names: ["Seoul"], num_days: 3, planning,
-      currency: "VND", trip_style: "mixed", num_travelers: 2,
-    },
-    catalogJob: {
-      id: "job-1", progress: { days: [] },
-      save: vi.fn(), templates: vi.fn().mockResolvedValue([]), usage: vi.fn(),
-    },
-  }))).rejects.toThrow(stop.message);
-  expect(run).toHaveBeenCalledOnce();
-  expect(JSON.stringify(run.mock.calls[0])).toContain("Seoul");
-});
+    await expect(
+      workerRequestContext.run({ pool: {} as never, ai: { run } }, () =>
+        service.generate({
+          userId: "user-1",
+          dto: {
+            cities: ["seoul"],
+            city_names: ["Seoul"],
+            num_days: 3,
+            planning,
+            currency: "VND",
+            trip_style: "mixed",
+            num_travelers: 2,
+          },
+          catalogJob: {
+            id: "job-1",
+            progress: { days: [] },
+            save: vi.fn(),
+            templates: vi.fn().mockResolvedValue([]),
+            usage: vi.fn(),
+          },
+        }),
+      ),
+    ).resolves.toMatchObject({ status: "unsupported", code: "AI_UNAVAILABLE" });
+    expect(run).toHaveBeenCalled();
+    expect(JSON.stringify(run.mock.calls[0])).toContain("Seoul");
+  },
+);
 
 it("sends an explicit country destination to itinerary generation without a city lookup", async () => {
+  vi.stubEnv("AI_PROVIDER", "cloudflare");
   const cities = createCitiesService();
   const planning = createPlanningCriteria();
   planning.journey.origin = { label: "Hà Nội", source: "manual" };
@@ -94,22 +120,39 @@ it("sends an explicit country destination to itinerary generation without a city
   const run = vi.fn().mockRejectedValue(stop);
   const service = new ItineraryService(createRepository(vi.fn()), cities);
 
-  await expect(workerRequestContext.run({ pool: {} as never, ai: { run } }, () => service.generate({
-    userId: "user-1",
-    dto: {
-      cities: ["country-sg"], city_names: ["Singapore"], num_days: 3, planning,
-      destination_refs: [
-        { id: "country-sg", name: "Singapore", country: "SG", kind: "country" },
-      ],
-      currency: "VND", trip_style: "mixed", num_travelers: 2,
-    },
-    catalogJob: {
-      id: "job-1", progress: { days: [] },
-      save: vi.fn(), templates: vi.fn().mockResolvedValue([]), usage: vi.fn(),
-    },
-  }))).rejects.toThrow(stop.message);
+  await expect(
+    workerRequestContext.run({ pool: {} as never, ai: { run } }, () =>
+      service.generate({
+        userId: "user-1",
+        dto: {
+          cities: ["country-sg"],
+          city_names: ["Singapore"],
+          num_days: 3,
+          planning,
+          destination_refs: [
+            {
+              id: "country-sg",
+              name: "Singapore",
+              country: "SG",
+              kind: "country",
+            },
+          ],
+          currency: "VND",
+          trip_style: "mixed",
+          num_travelers: 2,
+        },
+        catalogJob: {
+          id: "job-1",
+          progress: { days: [] },
+          save: vi.fn(),
+          templates: vi.fn().mockResolvedValue([]),
+          usage: vi.fn(),
+        },
+      }),
+    ),
+  ).resolves.toMatchObject({ status: "unsupported", code: "AI_UNAVAILABLE" });
   expect(cities.remember).not.toHaveBeenCalled();
-  expect(run).toHaveBeenCalledOnce();
+  expect(run).toHaveBeenCalled();
   expect(JSON.stringify(run.mock.calls[0])).toContain("Singapore");
 });
 
@@ -284,19 +327,40 @@ describe("ItineraryService.generate", () => {
   it("reuses an exact saved result without constructing an AI provider", async () => {
     vi.stubEnv("AI_PROVIDER", "invalid-provider");
     const repository = createRepository(vi.fn());
-    const stored = { title: "Saved Hanoi trip", days: [{ city: "Hanoi" }] } as never;
-    repository.findReusable = vi.fn().mockResolvedValue({ id: "saved-1", result: stored });
+    const stored = {
+      title: "Saved Hanoi trip",
+      days: [{ city: "Hanoi" }],
+    } as never;
+    repository.findReusable = vi
+      .fn()
+      .mockResolvedValue({ id: "saved-1", result: stored });
     try {
-      const response = await new ItineraryService(repository, createCitiesService()).generate({
+      const response = await new ItineraryService(
+        repository,
+        createCitiesService(),
+      ).generate({
         userId: "user-1",
         dto: {
-          cities: ["hanoi"], city_names: ["Hanoi"], num_days: 7,
-          budget: 500, currency: "USD", trip_style: "budget", num_travelers: 3,
+          cities: ["hanoi"],
+          city_names: ["Hanoi"],
+          num_days: 7,
+          budget: 500,
+          currency: "USD",
+          trip_style: "budget",
+          num_travelers: 3,
         },
       });
-      expect(response).toMatchObject({ status: "cached", cache_hit: true, itinerary_id: "saved-1", result: stored });
+      expect(response).toMatchObject({
+        status: "cached",
+        cache_hit: true,
+        itinerary_id: "saved-1",
+        result: stored,
+      });
       expect(repository.createComplete).not.toHaveBeenCalled();
-      expect(repository.findReusable).toHaveBeenCalledWith({ userId: "user-1", cacheKey: expect.stringMatching(/^[0-9a-f]{64}$/) });
+      expect(repository.findReusable).toHaveBeenCalledWith({
+        userId: "user-1",
+        cacheKey: expect.stringMatching(/^[0-9a-f]{64}$/),
+      });
     } finally {
       vi.unstubAllEnvs();
     }
@@ -306,17 +370,31 @@ describe("ItineraryService.generate", () => {
     vi.stubEnv("AI_PROVIDER", "mock");
     const repository = createRepository(vi.fn());
     repository.createComplete = vi.fn().mockResolvedValue("fresh-1");
-    repository.findReusable = vi.fn().mockResolvedValue({ id: "saved-1", result: { days: [{}] } });
+    repository.findReusable = vi
+      .fn()
+      .mockResolvedValue({ id: "saved-1", result: { days: [{}] } });
     try {
-      const response = await new ItineraryService(repository, createCitiesService()).generate({
+      const response = await new ItineraryService(
+        repository,
+        createCitiesService(),
+      ).generate({
         userId: "user-1",
         dto: {
-          cities: ["hanoi"], city_names: ["Hanoi"], num_days: 1,
-          budget: 500, currency: "USD", trip_style: "budget", num_travelers: 3,
+          cities: ["hanoi"],
+          city_names: ["Hanoi"],
+          num_days: 1,
+          budget: 500,
+          currency: "USD",
+          trip_style: "budget",
+          num_travelers: 3,
           force_refresh: true,
         },
       });
-      expect(response).toMatchObject({ status: "cached", cache_hit: false, itinerary_id: "fresh-1" });
+      expect(response).toMatchObject({
+        status: "cached",
+        cache_hit: false,
+        itinerary_id: "fresh-1",
+      });
       expect(repository.findReusable).not.toHaveBeenCalled();
       expect(repository.createComplete).toHaveBeenCalledOnce();
     } finally {
@@ -364,8 +442,14 @@ describe("ItineraryService.generate", () => {
           }),
         }),
       );
-      expect(cities.remember).toHaveBeenCalledWith("Unknown Place", "unknown-place");
-      expect(cities.findForPlanning).toHaveBeenCalledWith("unknown-place");
+      expect(cities.remember).toHaveBeenCalledWith(
+        "Unknown Place",
+        "unknown-place",
+      );
+      expect(cities.findForPlanningEnriched).toHaveBeenCalledWith(
+        "unknown-place",
+        expect.objectContaining({ locale: "en" }),
+      );
     } finally {
       vi.unstubAllEnvs();
     }
@@ -474,6 +558,7 @@ it.each([undefined, null])(
       await new ItineraryService(repository, {
         remember: vi.fn().mockResolvedValue(city),
         findForPlanning: vi.fn().mockResolvedValue(city),
+        findForPlanningEnriched: vi.fn().mockResolvedValue(city),
       } as never).generate({
         userId: "owner",
         dto: {

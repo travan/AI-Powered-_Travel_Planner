@@ -74,9 +74,16 @@ describe("catalog-first generation v2", () => {
     expect(result.itinerary_id).toBe("displayable-plan");
     expect(result.result.days).toHaveLength(10);
     expect(result.result.issues).toContainEqual(
-      expect.objectContaining({ code: "GENERATED_VISITS_DEDUPLICATED", severity: "warning" }),
+      expect.objectContaining({
+        code: "GENERATED_VISITS_DEDUPLICATED",
+        severity: "warning",
+      }),
     );
-    const names = result.result.days.flatMap(day => day.activities.filter(activity => activity.kind === "visit").map(activity => `${day.city_slug}:${activity.name}`));
+    const names = result.result.days.flatMap((day) =>
+      day.activities
+        .filter((activity) => activity.kind === "visit")
+        .map((activity) => `${day.city_slug}:${activity.name}`),
+    );
     expect(new Set(names).size).toBe(names.length);
     // Checkpoint rows remain unchanged; completion normalizes them on every resume.
     const checkpointDays = structuredClone(snapshot.days);
@@ -300,7 +307,9 @@ describe("catalog-first generation v2", () => {
     dto.num_days = 1;
     dto.end_date = dto.start_date;
     const store = { checkpoint: vi.fn(), save: vi.fn(), once: vi.fn() };
-    const cityService = { findForPlanning: vi.fn(async () => cities[0]) };
+    const cityService = {
+      findForPlanningEnriched: vi.fn(async () => cities[0]),
+    };
     const repo = {
       findReusable: vi.fn(),
       createComplete: vi.fn().mockResolvedValue("legacy-plan"),
@@ -385,6 +394,18 @@ describe("catalog-first generation v2", () => {
     ).toBeLessThan(30);
   });
 
+  it("refuses to persist a V2 plan whose AI meal is only a destination label", () => {
+    const { input, destinations } = fixture();
+    const snapshot = prepareSnapshot(input, destinations);
+    snapshot.days = snapshot.schedule.map((day) => assembleDay(snapshot, day));
+    const meal = snapshot.days[0]!.activities.find(
+      (activity) => activity.kind === "meal",
+    )!;
+    meal.name = "Nhà hàng Kuala Lumpur";
+    meal.evidence = { source: "ai_suggestion" };
+    expect(() => completePlan(snapshot)).toThrow();
+  });
+
   it("multiplies lodging by rooms and nights, and adds contingency once", () => {
     const { input, destinations } = fixture();
     input.planning!.stay_preferences.rooms = 2;
@@ -421,7 +442,10 @@ describe("catalog-first generation v2", () => {
     duplicate.days[1]!.activities.find((a) => a.kind === "visit")!.name =
       first.name;
     expect(completePlan(duplicate).issues).toContainEqual(
-      expect.objectContaining({ code: "GENERATED_VISITS_DEDUPLICATED", severity: "warning" }),
+      expect.objectContaining({
+        code: "GENERATED_VISITS_DEDUPLICATED",
+        severity: "warning",
+      }),
     );
   });
 
@@ -457,6 +481,9 @@ describe("catalog-first generation v2", () => {
         cities.filter((c) => c.country === country),
       ),
       findForPlanning: vi.fn(async (slug: string) =>
+        cities.find((c) => c.slug === slug),
+      ),
+      findForPlanningEnriched: vi.fn(async (slug: string) =>
         cities.find((c) => c.slug === slug),
       ),
     };
@@ -531,6 +558,9 @@ describe("catalog-first generation v2", () => {
           cities.filter((c) => c.country === country),
         ),
         findForPlanning: vi.fn(async (slug: string) =>
+          cities.find((c) => c.slug === slug),
+        ),
+        findForPlanningEnriched: vi.fn(async (slug: string) =>
           cities.find((c) => c.slug === slug),
         ),
       };
@@ -628,6 +658,8 @@ describe("catalog-first generation v2", () => {
           byCountry: async (country) =>
             cities.filter((city) => city.country === country),
           findForPlanning: async (slug) =>
+            cities.find((city) => city.slug === slug),
+          findForPlanningEnriched: async (slug) =>
             cities.find((city) => city.slug === slug),
         } as never,
         {
@@ -767,6 +799,9 @@ describe("catalog-first generation v2", () => {
         cities.filter((c) => c.country === country),
       ),
       findForPlanning: vi.fn(async (slug) =>
+        cities.find((c) => c.slug === slug),
+      ),
+      findForPlanningEnriched: vi.fn(async (slug) =>
         cities.find((c) => c.slug === slug),
       ),
     };

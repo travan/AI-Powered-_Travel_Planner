@@ -47,6 +47,7 @@ import { assembleDay, completePlan } from "./planning-assembler.js";
 import { supplementBudget } from "./planning-budget.js";
 import { CurrencyService } from "../enrichment/currency.service.js";
 import { convertCatalogPrices } from "../enrichment/catalog-prices.js";
+import { genericActivityName } from "../enrichment/travel-enrichment.js";
 import { storedSupplementResponse } from "./saved-generation.js";
 import type { GenerateItineraryDto } from "../dto/itinerary.dto.js";
 const {
@@ -182,11 +183,23 @@ export class CatalogFirstPlanner {
           : [];
         const candidates = country
           ? await Promise.all(
-              available
-                .slice(0, 12)
-                .map((c) => this.cities.findForPlanning(c.slug, 300)),
+              available.slice(0, 12).map((c) =>
+                this.cities.findForPlanningEnriched(c.slug, {
+                  start_date: input.start_date,
+                  end_date: input.end_date,
+                  locale: input.locale,
+                  catalogLimit: 300,
+                }),
+              ),
             )
-          : [await this.cities.findForPlanning(selected, 300)];
+          : [
+              await this.cities.findForPlanningEnriched(selected, {
+                start_date: input.start_date,
+                end_date: input.end_date,
+                locale: input.locale,
+                catalogLimit: 300,
+              }),
+            ];
         const ranked = candidates
           .filter(
             (c): c is NonNullable<typeof c> =>
@@ -564,7 +577,12 @@ export class CatalogFirstPlanner {
             `Quốc gia của ${proposal.name} chưa khớp với điểm đến đã chọn; cần kiểm tra lại.`,
             `The country of ${proposal.name} does not match the selected destination; review it.`,
           );
-        dest.city = (await this.cities.findForPlanning(city.slug, 300)) ?? {
+        dest.city = (await this.cities.findForPlanningEnriched(city.slug, {
+          start_date: state.input.start_date,
+          end_date: state.input.end_date,
+          locale: state.input.locale,
+          catalogLimit: 300,
+        })) ?? {
           ...city,
           places: [],
           activities: [],
@@ -636,7 +654,20 @@ export class CatalogFirstPlanner {
       ) &&
       plan.days.length === (input.num_days ?? 1) &&
       !plan.issues?.some(
-        (i) => i.severity === "error" || i.code === "BUDGET_INCOMPLETE",
+        (i) =>
+          i.severity === "error" ||
+          i.code === "BUDGET_INCOMPLETE" ||
+          i.code === "PLACE_NAME_UNSPECIFIC",
+      ) &&
+      !plan.days.some((day) =>
+        day.activities.some(
+          (activity) =>
+            activity.kind !== "transfer" &&
+            activity.kind !== "rest" &&
+            activity.evidence?.source !== "catalog" &&
+            activity.evidence?.source !== "user" &&
+            genericActivityName(activity.name, day.city),
+        ),
       ) &&
       plan.days.every(
         (d) =>

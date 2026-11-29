@@ -192,6 +192,19 @@ export function ActivityCard({
               {activity.evidence?.verified_at
                 ? ` · ${vi ? "Cập nhật" : "Updated"} ${activity.evidence.verified_at}`
                 : ""}
+              {activity.evidence?.url && (
+                <>
+                  {" · "}
+                  <a
+                    href={activity.evidence.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline"
+                  >
+                    {vi ? "Xem nguồn" : "View source"}
+                  </a>
+                </>
+              )}
             </p>
             <PriceDetails price={activity.price} />
             {activity.alternative && (

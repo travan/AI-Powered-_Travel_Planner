@@ -16,14 +16,24 @@ export default defineConfig({
   fullyParallel: false,
   use: { baseURL: "http://127.0.0.1:3348" },
   webServer: [
-    ...(process.env.E2E_SECURITY_WEB === "true" ? [{
-      command: "./node_modules/.bin/next start -H 127.0.0.1 -p 3352",
-      cwd: "./apps/web",
-      url: "http://127.0.0.1:3352/login",
-      timeout: 60000,
-      env: { API_PROXY_TARGET: "http://127.0.0.1:3348", AUTH_PROVIDER: "local" },
-    }] : []),
-    { command: "node e2e/recovery-mail-server.mjs", url: "http://127.0.0.1:3350/health" },
+    ...(process.env.E2E_SECURITY_WEB === "true"
+      ? [
+          {
+            command: "./node_modules/.bin/next start -H 127.0.0.1 -p 3352",
+            cwd: "./apps/web",
+            url: "http://127.0.0.1:3352/login",
+            timeout: 60000,
+            env: {
+              API_PROXY_TARGET: "http://127.0.0.1:3348",
+              AUTH_PROVIDER: "local",
+            },
+          },
+        ]
+      : []),
+    {
+      command: "node e2e/recovery-mail-server.mjs",
+      url: "http://127.0.0.1:3350/health",
+    },
     {
       command: "node e2e/ollama-test-server.mjs",
       url: "http://127.0.0.1:3349/health",
@@ -50,6 +60,8 @@ export default defineConfig({
         JWT_SECRET: "isolated-e2e-secret-at-least-32-characters",
         AI_PROVIDER: "ollama",
         OLLAMA_BASE_URL: "http://127.0.0.1:3349/v1",
+        OVERPASS_BASE_URL: "http://127.0.0.1:3349/overpass",
+        WEATHER_CONTACT_URL: "https://travel.example.test",
         OLLAMA_DETAIL_MODEL: "qwen3.5:9b",
         TEST_ENABLE_MOCK_TOKENS: "false",
         RATE_LIMIT_MAX: "1000",

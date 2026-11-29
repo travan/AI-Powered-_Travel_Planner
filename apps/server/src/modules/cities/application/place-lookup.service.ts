@@ -27,6 +27,31 @@ type Location = {
   address?: Record<string, string>;
   geocoder?: "photon";
 };
+type OsmPlace = {
+  type: "node" | "way" | "relation";
+  id: number;
+  lat?: number;
+  lon?: number;
+  center?: { lat: number; lon: number };
+  tags?: Record<string, string>;
+};
+
+const osmPlaceType = (tags: Record<string, string>) => {
+  if (["hotel", "motel", "hostel", "guest_house"].includes(tags.tourism ?? ""))
+    return tags.tourism === "guest_house" ? "homestay" : "hotel";
+  if (tags.amenity === "restaurant" || tags.amenity === "fast_food")
+    return "restaurant";
+  if (tags.amenity === "cafe") return "cafe";
+  if (
+    tags.tourism === "attraction" ||
+    tags.tourism === "viewpoint" ||
+    tags.tourism === "museum" ||
+    tags.natural === "peak" ||
+    tags.natural === "waterfall"
+  )
+    return "attraction";
+  return null;
+};
 const isCityLocation = (r: Location) =>
   !!r.address?.country_code &&
   ["city", "town", "village", "municipality"].includes(
@@ -35,6 +60,142 @@ const isCityLocation = (r: Location) =>
 @Injectable()
 export class PlaceLookupService {
   constructor(@Inject(SQL_CLIENT) private readonly sql: SqlClient) {}
+
+  /** Refresh a sparse city catalog from named OSM objects, with source provenance. */
+  async enrichPlaces(city: City): Promise<boolean> {
+    if (
+      !Number.isFinite(city.lat) ||
+      !Number.isFinite(city.lon) ||
+      Math.abs(city.lat!) > 90 ||
+      Math.abs(city.lon!) > 180
+    )
+      return false;
+    const cacheKey = `overpass:places:${city.slug}`;
+    const cached = await this.sql.query(
+      "select 1 from travel_external_cache where cache_key=$1 and expires_at>now()",
+      [cacheKey],
+    );
+    if (cached.rows.length) return false;
+    const lease = await this.sql.query(
+      `insert into external_service_limits(name,next_allowed_at)
+       values('overpass',now()+interval '5 seconds')
+       on conflict(name) do update set next_allowed_at=excluded.next_allowed_at
+       where external_service_limits.next_allowed_at<=now() returning name`,
+    );
+    if (!lease.rows.length) return false;
+    const lat = city.lat!,
+      lon = city.lon!;
+    const around = `(around:12000,${lat},${lon})`;
+    const q = `[out:json][timeout:15];(nwr["tourism"~"^(attraction|viewpoint|museum|hotel|motel|hostel|guest_house)$"]["name"]${around};nwr["amenity"~"^(restaurant|fast_food|cafe)$"]["name"]${around};nwr["natural"~"^(peak|waterfall)$"]["name"]${around};);out center 200;`;
+    const base =
+      process.env.OVERPASS_BASE_URL ||
+      "https://overpass-api.de/api/interpreter";
+    const contact =
+      process.env.WEATHER_CONTACT_URL || process.env.NEXT_PUBLIC_APP_URL;
+    if (!contact) return false;
+    const response = await fetch(base, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": `TravelPlanner/1.0 (${contact})`,
+      },
+      body: new URLSearchParams({ data: q }).toString(),
+      redirect: "manual",
+      signal: AbortSignal.timeout(18000),
+    });
+    if (!response.ok)
+      throw new ServiceUnavailableException("Place lookup unavailable");
+    const raw: unknown = await response.json();
+    if (
+      !raw ||
+      typeof raw !== "object" ||
+      !("elements" in raw) ||
+      !Array.isArray(raw.elements)
+    )
+      throw new ServiceUnavailableException("Invalid place lookup response");
+    const seen = new Set<string>();
+    const places = (raw.elements as OsmPlace[]).flatMap((entry) => {
+      const tags = entry?.tags;
+      const name = tags?.["name:en"] || tags?.["name:vi"] || tags?.name;
+      const type = tags && osmPlaceType(tags);
+      const point = entry?.center ?? entry;
+      const sourceId = `${entry?.type}/${entry?.id}`;
+      if (
+        !tags ||
+        !type ||
+        typeof name !== "string" ||
+        name.trim().length < 4 ||
+        name.trim().length > 140 ||
+        !["node", "way", "relation"].includes(entry.type) ||
+        !Number.isSafeInteger(entry.id) ||
+        !Number.isFinite(point.lat) ||
+        !Number.isFinite(point.lon) ||
+        Math.abs(point.lat!) > 90 ||
+        Math.abs(point.lon!) > 180 ||
+        seen.has(sourceId)
+      )
+        return [];
+      seen.add(sourceId);
+      return [
+        {
+          sourceId,
+          name: name.trim(),
+          type,
+          lat: point.lat,
+          lon: point.lon,
+          sourceUrl: `https://www.openstreetmap.org/${sourceId}`,
+        },
+      ];
+    });
+    if (places.length)
+      await this.sql.query(
+        `with incoming as (
+           select * from jsonb_to_recordset($2::jsonb) as item(
+             source_id text, name text, type text, lat double precision,
+             lon double precision, source_url text)
+         ), refreshed as (
+           update places existing set current_name=item.name,
+             canonical_name=item.name, type=item.type, category=item.type,
+             lat=item.lat, lon=item.lon, last_verified_at=now(),
+             quality_score=greatest(existing.quality_score,2),
+             status='active', updated_at=now()
+           from incoming item
+           where existing.city_slug=$1 and existing.source='crawler'
+             and existing.contact_info->>'source_id'=item.source_id
+           returning existing.id
+         )
+         insert into places(city_slug,canonical_name,current_name,type,category,
+           lat,lon,source,quality_score,last_verified_at,contact_info,tags)
+         select $1,item.name,item.name,item.type,item.type,item.lat,item.lon,
+           'crawler',2,now(),
+           jsonb_build_object('source_id',item.source_id,'source_url',item.source_url),
+           array['OpenStreetMap contributors']::text[]
+         from incoming item where not exists (
+           select 1 from places existing where existing.city_slug=$1
+             and existing.source='crawler'
+             and existing.contact_info->>'source_id'=item.source_id)`,
+        [
+          city.slug,
+          JSON.stringify(
+            places.map((place) => ({
+              source_id: place.sourceId,
+              name: place.name,
+              type: place.type,
+              lat: place.lat,
+              lon: place.lon,
+              source_url: place.sourceUrl,
+            })),
+          ),
+        ],
+      );
+    await this.sql.query(
+      `insert into travel_external_cache(cache_key,body,expires_at)
+       values($1,$2,now()+interval '14 days')
+       on conflict(cache_key) do update set body=excluded.body,expires_at=excluded.expires_at`,
+      [cacheKey, JSON.stringify({ count: places.length })],
+    );
+    return places.length > 0;
+  }
   private async request(query: string, cityOnly = false): Promise<Location[]> {
     if (
       typeof query !== "string" ||
@@ -70,7 +231,7 @@ export class PlaceLookupService {
       addressdetails: "1",
       namedetails: "1",
       "accept-language": "en",
-      ...(cityOnly ? { featureType: "city" } : {}),
+      ...(cityOnly ? { featureType: "settlement" } : {}),
     });
     let response: Response;
     try {

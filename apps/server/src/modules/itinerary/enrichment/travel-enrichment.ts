@@ -9,6 +9,7 @@ import type {
   ScopedPrice,
 } from "@travel/types";
 import type { CityPlanningData } from "../../cities/domain/city.entity.js";
+import { availableOnDate } from "../generation/event-date.js";
 import * as types from "@travel/types";
 const {
   hasPriceEvidence,
@@ -27,6 +28,25 @@ const norm = (s: string) =>
     .toLowerCase()
     .replace(/đ/g, "d")
     .replace(/[^a-z0-9]/g, "");
+
+/** Reject category labels dressed up with a destination name as venue names. */
+export function genericActivityName(name: string, city: string): boolean {
+  const value = norm(name.replace(/^(?:ngày|day)\s*\d+\s*:\s*/iu, ""));
+  const destination = norm(city);
+  if (!value || !destination) return false;
+  if (value === destination) return true;
+  if (
+    /^(?:dib[o0]quanhkhudancu|walkaroundtheresidentialarea|localrestaurant|localcafe|localbreakfast)$/.test(
+      value,
+    )
+  )
+    return true;
+  if (!value.endsWith(destination)) return false;
+  const label = value.slice(0, -destination.length);
+  return /^(?:nhahang|quanan|quanansang|quancaphe|quancafe|quanbar|khachsan|tham(?:khurung|thacnuoc|chodem|khudulichsinhthai|dentho|quanbar|cho)|restaurant|breakfastrestaurant|cafe|coffeehouse|bar|hotel|visit(?:forest|waterfall|nightmarket|market|temple))$/.test(
+    label,
+  );
+}
 export function resolveCity(cities: CityPlanningData[], value?: string) {
   if (!value) return undefined;
   const exact = cities.filter((city) => city.slug === value);
@@ -105,6 +125,7 @@ export function enrichTravel(
   const setPlace = (
     item: PlaceLocation & { name: string; maps_link: string; evidence?: any },
     city?: CityPlanningData,
+    date?: string,
   ) => {
     if (!city) {
       item.city = item.city ?? undefined;
@@ -122,7 +143,10 @@ export function enrichTravel(
     item.city_slug = city.slug;
     item.city = city.name.en ?? city.slug;
     item.country = city.country;
-    const match = city.places.find((p) => norm(p.name) === norm(item.name));
+    const match = city.places.find(
+      (p) =>
+        norm(p.name) === norm(item.name) && availableOnDate(p.tags, date ?? ""),
+    );
     // AI/user suggestions cannot prove coordinates, addresses or external URLs.
     const verified =
       match &&
@@ -150,6 +174,9 @@ export function enrichTravel(
           source: "catalog",
           source_id: match.id,
           verified_at: match.last_verified_at,
+          ...(match.source_url?.startsWith("https://")
+            ? { url: match.source_url }
+            : {}),
         }
       : item.evidence?.source === "user"
         ? item.evidence
@@ -175,11 +202,12 @@ export function enrichTravel(
         a.address = "";
         a.google_place_id = undefined;
         a.maps_link = "";
-      } else setPlace(a, city);
+      } else setPlace(a, city, day.date);
       // Planning allowances are useful estimates, and remain distinct from verified venue facts.
       const catalogCost = city?.activities.find(
         (entry) =>
           norm(entry.title) === norm(a.name) &&
+          availableOnDate(entry.tags, day.date) &&
           !!entry.last_verified_at &&
           Date.parse(entry.last_verified_at) <= Date.now() &&
           Date.now() - Date.parse(entry.last_verified_at) <= 180 * 86400000 &&
@@ -686,6 +714,23 @@ export function itineraryQuality(
           );
         previousEnd = Math.max(previousEnd, time + duration);
       }
+      if (
+        (a.kind === "visit" ||
+          a.kind === "meal" ||
+          a.kind === "cafe" ||
+          (!a.kind &&
+            ["attraction", "leisure", "food"].includes(a.category))) &&
+        a.evidence?.source !== "catalog" &&
+        a.evidence?.source !== "user" &&
+        genericActivityName(a.name, day.city)
+      )
+        add(
+          "PLACE_NAME_UNSPECIFIC",
+          vi
+            ? `${a.name}: tên này chưa xác định được địa điểm cụ thể.`
+            : `${a.name}: this does not identify a specific place.`,
+          day.id,
+        );
       if (visits.includes(a)) {
         const key = `${day.city_slug ?? day.city}:${norm(a.name)}`;
         if (used.has(key))
