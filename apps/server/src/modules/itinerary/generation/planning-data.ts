@@ -8,6 +8,7 @@ import { prepareDailySlots } from "@travel/ai";
 import * as types from "@travel/types";
 import type { CityPlanningData } from "../../cities/domain/city.entity.js";
 import { generationError } from "./generation-error.js";
+import { availableOnDate } from "./event-date.js";
 const { placeKey } =
   (types as unknown as { default?: typeof types }).default ?? types;
 
@@ -426,7 +427,11 @@ export function prepareSnapshot(
                       "train_station",
                     ].includes(category)
                   : false;
-          if (!right || !matchesHours(p.opening_hours, slot, date))
+          if (
+            !right ||
+            !availableOnDate(p.tags, date) ||
+            !matchesHours(p.opening_hours, slot, date)
+          )
             return false;
           const price = catalogs.get(dest.selected)!.cost(p.name);
           if (

@@ -46,6 +46,7 @@ type Candidate = CityPlanningData["places"][number] & {
   weight: number;
 };
 export const blockingCatalogIssues = new Set([
+  "PLACE_NAME_UNSPECIFIC",
   "MEAL_MISSING",
   "ACTIVITIES_MISSING",
   "EVENING_MISSING",
@@ -148,6 +149,9 @@ function activity(
           source: "catalog",
           source_id: place.id,
           verified_at: place.last_verified_at,
+          ...(place.source_url?.startsWith("https://")
+            ? { url: place.source_url }
+            : {}),
         }
       : { source: "ai_suggestion" },
   };
@@ -194,7 +198,10 @@ export async function buildCatalogItinerary(
   const vi = input.locale === "vi";
   const progress = job.progress;
   progress.seed ??= job.id;
-  if (!progress.cities || progress.cities.some((slug) => !cities.some((city) => city.slug === slug))) {
+  if (
+    !progress.cities ||
+    progress.cities.some((slug) => !cities.some((city) => city.slug === slug))
+  ) {
     if (cities.length === 0 || cities.length > count)
       throw new PlanningGenerationError("AI_OUTLINE_INVALID");
     progress.cities = Array.from(

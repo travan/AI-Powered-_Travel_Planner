@@ -13,6 +13,7 @@ export type CityPlace = {
   lat?: number | null;
   lon?: number | null;
   google_place_id?: string;
+  source_url?: string;
   id?: string;
   last_verified_at?: string;
   name: string;
@@ -29,6 +30,7 @@ export type CityPlace = {
 export type CityActivity = {
   price?: import("@travel/types").ScopedPrice;
   id?: string;
+  source_url?: string;
   last_verified_at?: string;
   title: string;
   category: string | null;

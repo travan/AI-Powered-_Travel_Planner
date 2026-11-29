@@ -155,4 +155,39 @@ describe("catalog itinerary generation", () => {
       1,
     );
   });
+
+  it("does not save an AI day containing a fabricated destination venue", async () => {
+    const { input, city, job } = fixture(1, 1);
+    city.slug = "ta-xua";
+    city.name = { en: "Ta Xua", vi: "Tà Xùa" };
+    input.cities = ["ta-xua"];
+    input.planning!.journey.destinations = ["ta-xua"];
+    input.locale = "vi";
+    const run = vi.fn(async (_model, request) => ({
+      response: {
+        slots: Object.fromEntries(
+          request.response_format.json_schema.properties.slots.required.map(
+            (slot: string) => [
+              slot,
+              {
+                name: "Thăm khu rừng Tạ Xùa",
+                description:
+                  "Địa điểm không có tên riêng và không có nguồn xác minh.",
+                amount: 5,
+              },
+            ],
+          ),
+        ),
+      },
+    }));
+    await expect(
+      buildCatalogItinerary(
+        input,
+        [city],
+        job,
+        () => new CloudflareAIProvider({ run }),
+      ),
+    ).rejects.toMatchObject({ code: "AI_DAY_INVALID" });
+    expect(job.progress.days).toHaveLength(0);
+  });
 });

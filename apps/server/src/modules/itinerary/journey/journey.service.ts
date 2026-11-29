@@ -19,7 +19,6 @@ import { protectTranslationText } from "./translation-text.js";
 import { GenerationStore } from "../generation/generation.store.js";
 import { CatalogFirstPlanner } from "../generation/catalog-first-planner.js";
 import type { Snapshot } from "../generation/planning-data.js";
-import { generationKey } from "../generation/generation-input.js";
 import {
   generationError,
   generationErrorParams,
@@ -174,20 +173,18 @@ export class JourneyService implements OnModuleInit, OnModuleDestroy {
     if (!Number.isInteger(percent) || percent < 0 || percent > 100)
       throw new Error("Invalid planning rollout percentage");
     const override = pipelineOverride(userId, pipeline);
+    // V2 currently supplements missing catalog slots but does not compose a
+    // complete itinerary with the model. Keep generation on AI-composed V1.
+    const internalV2 =
+      process.env.NODE_ENV !== "production" &&
+      process.env.PLANNING_V2_INTERNAL_TEST === "true";
+    if (override === 2 && !internalV2)
+      throw new HttpException(
+        { code: "PLANNING_V2_AI_COMPOSITION_UNAVAILABLE" },
+        409,
+      );
     const selected =
-      override === 2 ||
-      (override !== 1 &&
-        percent > 0 &&
-        (parseInt(
-          createHash("sha256")
-            .update(userId + generationKey(dto))
-            .digest("hex")
-            .slice(0, 8),
-          16,
-        ) /
-          0x100000000) *
-          100 <
-          percent);
+      internalV2 && (override === 2 || (override !== 1 && percent === 100));
     const context = workerRequestContext.getStore();
     if (
       selected &&

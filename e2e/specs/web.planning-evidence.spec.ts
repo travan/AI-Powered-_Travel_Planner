@@ -37,6 +37,11 @@ function sourcePlan() {
           duration: "60 min",
           duration_minutes: 60,
           description: "Khám phá toàn cảnh thành phố.",
+          evidence: {
+            source: "catalog",
+            url: "https://example.org/skypark",
+            verified_at: "2026-11-29",
+          },
           cost: null,
           currency: "VND",
           category: "attraction",
@@ -206,6 +211,10 @@ test("unknown prices, cached EN/VI content and grouped notifications match the p
     }),
   });
   await expect(skypark).toContainText("Not estimated yet");
+  await skypark.locator("details summary").click();
+  await expect(
+    skypark.getByRole("link", { name: "View source" }),
+  ).toHaveAttribute("href", "https://example.org/skypark");
   await expect(skypark).not.toContainText("150,000");
   await expect(panel).toContainText("Subtotal of priced items");
   await expect(panel).toContainText("220,000");

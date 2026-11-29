@@ -78,6 +78,7 @@ function scenario(
   const cityService = {
     byCountry: vi.fn(async () => (resolved ? [city] : [])),
     findForPlanning: vi.fn(async () => (resolved ? city : undefined)),
+    findForPlanningEnriched: vi.fn(async () => (resolved ? city : undefined)),
     remember: vi.fn(async () => {
       resolved = true;
       return city;

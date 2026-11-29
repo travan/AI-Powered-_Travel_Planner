@@ -86,6 +86,9 @@ describe("budget-first selection", () => {
           findForPlanning: vi.fn(async (slug) =>
             cities.find((city) => city.slug === slug),
           ),
+          findForPlanningEnriched: vi.fn(async (slug) =>
+            cities.find((city) => city.slug === slug),
+          ),
         } as never,
         repo as never,
         { query: vi.fn().mockResolvedValue({ rows: [] }) },

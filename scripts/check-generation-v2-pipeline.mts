@@ -27,6 +27,7 @@ assert.ok(
 );
 process.env.AI_PROVIDER = "cloudflare";
 process.env.PLANNING_V2_PERCENT = "100";
+process.env.PLANNING_V2_INTERNAL_TEST = "true";
 process.env.PLANNING_AI_CONCURRENCY = "4";
 process.env.DOCUMENT_STORE = "postgres";
 const pool = new Pool({ connectionString, max: 20 });

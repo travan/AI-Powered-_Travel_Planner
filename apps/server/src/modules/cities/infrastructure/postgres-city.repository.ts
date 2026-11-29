@@ -103,7 +103,10 @@ export class PostgresCityRepository implements CityRepository {
     return result.rows[0] ? mapCity(result.rows[0]) : null;
   }
 
-  async findForPlanning(value: string, catalogLimit?: number): Promise<CityPlanningData | null> {
+  async findForPlanning(
+    value: string,
+    catalogLimit?: number,
+  ): Promise<CityPlanningData | null> {
     const result = await this.sql.query<CityRow>(
       `select slug, name, country, timezone, currency, lat, lon, popular
        from cities
@@ -120,7 +123,8 @@ export class PostgresCityRepository implements CityRepository {
 
     const [places, catalogPlaces, activities] = await Promise.all([
       this.sql.query<CityPlaceRow>(
-        `select id::text, last_verified_at::text, lat, lon, google_place_id, current_name as name,
+        `select id::text, last_verified_at::text, lat, lon, google_place_id,
+                contact_info->>'source_url' as source_url, current_name as name,
                 type,
                 category,
                 normalized_address as address,
@@ -138,7 +142,8 @@ export class PostgresCityRepository implements CityRepository {
         [row.slug, catalogLimit ?? 30],
       ),
       this.sql.query<CityPlaceRow>(
-        `select id::text, last_verified_at::text, lat, lon, google_place_id, name,
+        `select id::text, last_verified_at::text, lat, lon, google_place_id,
+                null::text as source_url, name,
                 case
                   when category='cafe' then 'cafe'
                   when category in ('restaurant','food') then 'restaurant'
@@ -160,16 +165,19 @@ export class PostgresCityRepository implements CityRepository {
         [row.slug, catalogLimit ?? 30],
       ),
       this.sql.query<CityActivityRow>(
-        `select id::text, last_verified_at::text, title,
-                category,
-                tags,
-                estimated_cost::double precision as estimated_cost,
-                currency,
-               duration_minutes,
-               source
+        `select activity_catalog.id::text, activity_catalog.last_verified_at::text,
+                activity_catalog.title,
+                linked_place.contact_info->>'source_url' as source_url,
+                activity_catalog.category,
+                activity_catalog.tags,
+                activity_catalog.estimated_cost::double precision as estimated_cost,
+                activity_catalog.currency,
+                activity_catalog.duration_minutes,
+                activity_catalog.source
          from activity_catalog
-         where city_slug = $1 and not is_outdated
-         order by quality_score desc, popularity_score desc, title asc
+         left join places linked_place on linked_place.id = activity_catalog.place_id
+         where activity_catalog.city_slug = $1 and not activity_catalog.is_outdated
+         order by activity_catalog.quality_score desc, activity_catalog.popularity_score desc, activity_catalog.title asc
          limit $2`,
         [row.slug, catalogLimit ?? 30],
       ),
@@ -177,7 +185,10 @@ export class PostgresCityRepository implements CityRepository {
 
     return {
       ...mapCity(row),
-      places: [...places.rows, ...catalogPlaces.rows].slice(0, catalogLimit ?? 40),
+      places: [...places.rows, ...catalogPlaces.rows].slice(
+        0,
+        catalogLimit ?? 40,
+      ),
       activities: activities.rows,
     };
   }

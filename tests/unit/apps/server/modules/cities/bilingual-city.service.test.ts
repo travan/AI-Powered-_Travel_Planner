@@ -13,6 +13,28 @@ const city = {
   popular: false,
 };
 describe("automatic bilingual city identity", () => {
+  it("refreshes a sparse catalog before returning planning evidence", async () => {
+    const sparse = { ...city, places: [], activities: [] };
+    const enriched = {
+      ...sparse,
+      places: [
+        { name: "Named Viewpoint", type: "attraction", source: "crawler" },
+      ],
+    };
+    const repository = {
+      findForPlanning: vi
+        .fn()
+        .mockResolvedValueOnce(sparse)
+        .mockResolvedValueOnce(enriched),
+    };
+    const lookup = { enrichPlaces: vi.fn().mockResolvedValue(true) };
+    const result = await new CitiesService(
+      repository as any,
+      lookup as any,
+    ).findForPlanningEnriched(city.slug);
+    expect(lookup.enrichPlaces).toHaveBeenCalledWith(sparse);
+    expect(result?.places[0]?.name).toBe("Named Viewpoint");
+  });
   it("folds Vietnamese accents, đ, spaces and hyphens without changing identity", () => {
     expect(normalizeCityInput("ĐÀ NẴNG")).toBe(normalizeCityInput("da-nang"));
     expect(normalizeCityInput("Bắc Kinh")).toBe("backinh");
@@ -61,11 +83,9 @@ describe("automatic bilingual city identity", () => {
         ),
     };
     const lookup = {
-      cityCandidates: vi
-        .fn()
-        .mockResolvedValue({
-          candidates: [{ source_id: "a" }, { source_id: "b" }],
-        }),
+      cityCandidates: vi.fn().mockResolvedValue({
+        candidates: [{ source_id: "a" }, { source_id: "b" }],
+      }),
       rememberResolved: vi.fn(),
     };
     await expect(

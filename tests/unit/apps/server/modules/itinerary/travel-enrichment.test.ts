@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   enrichTravel,
+  genericActivityName,
   itineraryQuality,
   reconcileBudget,
 } from "../../../../../../apps/server/src/modules/itinerary/enrichment/travel-enrichment";
@@ -96,6 +97,75 @@ const cities: CityPlanningData[] = [
   },
 ];
 describe("travel enrichment", () => {
+  it("rejects invented Tà Xùa category labels but keeps named places", () => {
+    for (const name of [
+      "Nhà hàng Tạ Xùa",
+      "Quán Ăn Sáng Tạ Xùa",
+      "Quán cà phê Tạ Xùa",
+      "Thăm khu rừng Tạ Xùa",
+      "Thăm thác nước Tạ Xùa",
+      "Thăm quán bar Tạ Xùa",
+      "Đi bộ quanh khu dân cư",
+      "Tạ Xùa",
+    ])
+      expect(genericActivityName(name, "Tà Xùa"), name).toBe(true);
+    for (const name of [
+      "Sống lưng khủng long",
+      "Mỏm Cá Heo",
+      "Nhà của An Homestay & Coffee",
+    ])
+      expect(genericActivityName(name, "Tà Xùa"), name).toBe(false);
+
+    const p = plan();
+    p.days[0]!.city = "Tà Xùa";
+    p.days[0]!.activities = [
+      {
+        name: "Nhà hàng Tạ Xùa",
+        kind: "meal",
+        meal_slot: "lunch",
+        category: "food",
+        time: "12:00",
+        duration: "1h",
+        duration_minutes: 60,
+        description: "Generic result",
+        cost: null,
+        currency: "VND",
+        maps_link: "",
+        evidence: { source: "ai_suggestion" },
+      },
+    ];
+    expect(
+      itineraryQuality(p).some(
+        (issue) => issue.code === "PLACE_NAME_UNSPECIFIC",
+      ),
+    ).toBe(true);
+  });
+
+  it("carries a verified catalog source into the itinerary evidence", () => {
+    const p = plan();
+    p.days[0]!.activities = [
+      {
+        name: "Museum",
+        kind: "visit",
+        category: "attraction",
+        time: "09:00",
+        duration: "1h",
+        duration_minutes: 60,
+        description: "Visit the museum.",
+        cost: null,
+        currency: "VND",
+        maps_link: "",
+      },
+    ];
+    const grounded = structuredClone(cities);
+    grounded[0]!.places[0]!.last_verified_at = new Date().toISOString();
+    grounded[0]!.places[0]!.source_url = "https://example.org/museum";
+    const result = enrichTravel(p, grounded);
+    expect(result.days[0]!.activities[0]!.evidence).toMatchObject({
+      source: "catalog",
+      url: "https://example.org/museum",
+    });
+  });
   it("reconciles the Ha Giang group estimate without duplicating main travel", () => {
     const p = plan();
     p.num_days = 7;
