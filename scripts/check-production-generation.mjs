@@ -331,7 +331,10 @@ export async function runProductionCanary({
     "HTTPS production API required",
   );
   assert.match(runId ?? "", /^[a-zA-Z0-9_-]{1,64}$/);
-  assert.ok(["compare", "promoted"].includes(mode), "Unknown canary mode");
+  assert.ok(
+    ["compare", "promoted", "v1"].includes(mode),
+    "Unknown canary mode",
+  );
   const health = await request(new URL("/health", base), {
     signal: AbortSignal.timeout(20_000),
   }).then((response) => response.json());
@@ -343,7 +346,7 @@ export async function runProductionCanary({
   );
   assert.equal(
     health.planning_pipeline?.v2_percent,
-    mode === "compare" ? 0 : 100,
+    mode === "promoted" ? 100 : 0,
     "Unexpected rollout percentage",
   );
   const session = await canarySession(base, { request });
@@ -371,8 +374,12 @@ export async function runProductionCanary({
       ) + "\n",
     );
   try {
-    // Establish V2 results before spending tokens on the legacy baseline.
-    for (const pipeline of mode === "compare" ? [2, 1] : [2]) {
+    // Compare V2 before V1; the V1 rollout gate runs only the active pipeline.
+    for (const pipeline of mode === "compare"
+      ? [2, 1]
+      : mode === "v1"
+        ? [1]
+        : [2]) {
       for (const test of selectedCases) {
         const started = Date.now();
         const row = {
@@ -443,6 +450,20 @@ export async function runProductionCanary({
               expectedProvider,
               "Job used the wrong AI provider",
             );
+          if (mode === "v1" && job.status === "complete")
+            assert.ok(
+              job.provider &&
+                job.model &&
+                job.ai_usage?.some(
+                  (call) =>
+                    call.provider &&
+                    call.model &&
+                    Number.isFinite(call.output_tokens) &&
+                    call.output_tokens > 0 &&
+                    call.outcome !== "quota_rejected",
+                ),
+              "V1 success has no recorded AI generation",
+            );
           if (pipeline === 2) {
             const usage = job.ai_usage ?? [];
             assert.ok(
@@ -489,6 +510,10 @@ export async function runProductionCanary({
           "V2 production gate failed; stop before spending more model calls. Rollout remains blocked.",
         );
         assert.ok(
+          mode !== "v1" || row.status === "complete",
+          "V1 production gate failed; stop before spending more model calls.",
+        );
+        assert.ok(
           ![
             "AI_QUOTA_EXHAUSTED",
             "AI_AUTH_INVALID",
@@ -498,13 +523,16 @@ export async function runProductionCanary({
         );
       }
     }
-    const v2 = reports.filter((row) => row.pipeline === 2);
+    const active = mode === "v1" ? 1 : 2;
+    const results = reports.filter((row) => row.pipeline === active);
     assert.ok(
-      v2.length === selectedCases.length &&
-        v2.every((row) =>
-          ["complete", "constraint_rejected"].includes(row.status),
+      results.length === selectedCases.length &&
+        results.every((row) =>
+          mode === "v1"
+            ? row.status === "complete"
+            : ["complete", "constraint_rejected"].includes(row.status),
         ),
-      "V2 production gate failed; see report. Rollout must remain blocked.",
+      `V${active} production gate failed; see report. Rollout must remain blocked.`,
     );
     return reports;
   } finally {

@@ -270,15 +270,6 @@ jobs:
       OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
       GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
       PLANNING_CANARY_RUN_ID: ci-${{ github.run_id }}
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 10
     permissions:
       contents: read
     concurrency:
@@ -309,37 +300,14 @@ jobs:
       - name: Prepare dedicated production canary account
         run: node scripts/prepare-production-canary.mjs
 
-      - name: Select bounded production canary configuration
+      - name: Select AI-composed V1 production configuration
         env:
           JOURNEY_QUEUE_CONCURRENCY: "1"
-          PLANNING_V2_PERCENT: "100"
+          PLANNING_V2_PERCENT: "0"
           PLANNING_AI_CONCURRENCY: "1"
         run: |
           node apps/server/cloudflare/prepare-queue-config.mjs production
           echo 'WRANGLER_CONFIG=apps/server/wrangler.generated.json' >> "$GITHUB_ENV"
-
-      - name: Initialize isolated candidate test database
-        run: node apps/server/scripts/init-local-postgres.mjs
-        env:
-          DATABASE_PROVIDER: postgres
-          POSTGRES_ADMIN_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
-          POSTGRES_URL: postgresql://travel_e2e:test-only@127.0.0.1:5432/travel_api_test
-
-      - name: Test candidate with real default model before production deployment
-        env:
-          PLANNING_V2_TEST_URL: postgresql://travel_e2e:test-only@127.0.0.1:5432/travel_api_test
-          PLANNING_LIVE_MODEL: "true"
-          AI_PROVIDER: ${{ vars.AI_PROVIDER || 'cloudflare' }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          NEXT_PUBLIC_APP_URL: ${{ secrets.PRODUCTION_WEB_ORIGIN }}
-        run: |
-          for case_id in original-my-sg wide-my-sg short-da-nang; do
-            PLANNING_LIVE_CASE="$case_id" ./apps/server/node_modules/.bin/tsx --tsconfig apps/server/tsconfig.json scripts/check-generation-v2-live.mts
-          done
 
       - name: Sync configured third-party API secrets
         env:
@@ -382,7 +350,7 @@ jobs:
         env:
           API_BASE_URL: ${{ secrets.PRODUCTION_API_BASE_URL }}
           EXPECTED_DEPLOY_COMMIT: ${{ github.sha }}
-          EXPECTED_PLANNING_V2_PERCENT: "100"
+          EXPECTED_PLANNING_V2_PERCENT: "0"
           EXPECTED_PLANNING_CANARY: "true"
         run: node scripts/smoke-cloudflare.mjs
       - name: Verify deployed producer, consumer and dead-letter queue
@@ -390,21 +358,20 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node scripts/check-planning-bindings.mjs
 
-      - name: Verify ordinary V2 generation on production
+      - name: Verify AI-composed V1 generation on production
         env:
           API_BASE_URL: ${{ secrets.PRODUCTION_API_BASE_URL }}
           EXPECTED_DEPLOY_COMMIT: ${{ github.sha }}
-          PLANNING_CANARY_MODE: promoted
+          PLANNING_CANARY_MODE: v1
         run: node scripts/check-production-generation.mjs
 
-      - name: Preserve production and candidate evidence even on failure
+      - name: Preserve production evidence even on failure
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: planning-production-${{ github.sha }}-${{ github.run_id }}
           path: |
             test-results/production-generation/
-            test-results/generation-v2-live/
           if-no-files-found: warn
           retention-days: 7
 

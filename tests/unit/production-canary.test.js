@@ -11,6 +11,145 @@ import path from "node:path";
 
 afterEach(() => vi.unstubAllEnvs());
 describe("production generation gate", () => {
+  it.each([
+    [1, true, true],
+    [2, true, false],
+    [1, false, false],
+  ])(
+    "validates the V1 production route and recorded model output (%i, %s)",
+    async (actualPipeline, modelUsed, succeeds) => {
+      vi.stubEnv("PLANNING_CANARY_EMAIL", "ci@example.test");
+      vi.stubEnv("PLANNING_CANARY_PASSWORD", "test-password");
+      const directory = await fs.mkdtemp(
+        path.join(os.tmpdir(), "planning-v1-test-"),
+      );
+      const requestFixture = {
+        cities: ["da-nang"],
+        num_days: 1,
+        currency: "VND",
+        planning: {
+          journey: { origin: { label: "Ha Noi" }, return_to_origin: false },
+        },
+      };
+      const plan = {
+        days: [
+          {
+            day_number: 1,
+            date: "2027-01-01",
+            city: "Da Nang",
+            city_slug: "da-nang",
+            destination_slug: "da-nang",
+            activities: [],
+          },
+        ],
+        currency: "VND",
+        total_cost: 0,
+        issues: [],
+        budget_breakdown: {
+          complete: true,
+          missing_items: [],
+          total: 0,
+          accommodation: 0,
+          food: 0,
+          activities: 0,
+          transport: 0,
+          contingency: 0,
+          items: [
+            {
+              id: "transport",
+              category: "transport",
+              label: "Transport",
+              amount: 0,
+            },
+          ],
+        },
+        transport_summary: [
+          {
+            id: "transport",
+            from: "Ha Noi",
+            to: "Da Nang",
+            price: { amount: 0 },
+          },
+        ],
+      };
+      const submitted = [];
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const request = async (url, init = {}) => {
+        const pathname = new URL(url).pathname;
+        if (pathname === "/health")
+          return new Response(
+            JSON.stringify({
+              deploy_commit: "candidate",
+              planning_pipeline: { v2_percent: 0, queue_bound: true },
+            }),
+          );
+        if (pathname === "/api/auth/session")
+          return new Response(
+            JSON.stringify({
+              user: { id: "ci" },
+              session: { access_token: "private" },
+            }),
+          );
+        if (pathname === "/api/itinerary/generate") {
+          submitted.push(init);
+          return new Response(JSON.stringify({ job_id: "v1-job" }));
+        }
+        if (pathname === "/api/itinerary/jobs/v1-job")
+          return new Response(
+            JSON.stringify({
+              status: "complete",
+              pipeline_version: actualPipeline,
+              usage_recorded: true,
+              itinerary_id: "plan",
+              provider: "cloudflare",
+              model: "test-model",
+              ai_usage: modelUsed
+                ? [
+                    {
+                      provider: "cloudflare",
+                      model: "test-model",
+                      output_tokens: 25,
+                      input_tokens: 100,
+                    },
+                  ]
+                : [],
+            }),
+          );
+        if (pathname === "/api/itinerary/plan")
+          return new Response(JSON.stringify({ itineraries: [plan] }));
+        throw new Error(`Unexpected path ${pathname}`);
+      };
+      try {
+        const run = runProductionCanary({
+          base: "https://example.test",
+          commit: "candidate",
+          runId: "v1-test",
+          mode: "v1",
+          request,
+          sleep: async () => {},
+          output: directory,
+          testCases: [
+            { id: "da-nang", promoted: true, request: requestFixture },
+          ],
+        });
+        if (succeeds)
+          await expect(run).resolves.toMatchObject([
+            { status: "complete", pipeline_actual: 1 },
+          ]);
+        else await expect(run).rejects.toThrow("V1 production gate failed");
+        expect(submitted).toHaveLength(1);
+        expect(submitted[0].headers["X-Planning-Pipeline"]).toBeUndefined();
+        const report = JSON.parse(
+          await fs.readFile(path.join(directory, "v1.json"), "utf8"),
+        );
+        expect(report.cases[0].pipeline).toBe(1);
+        if (!succeeds) expect(report.cases[0].status).toBe("failed");
+      } finally {
+        log.mockRestore();
+        await fs.rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
   it.each([undefined, { amount: 1, currency: "VND" }, { amount: 100, currency: "USD" }])("rejects an over-budget success without an accurate warning (%j)", (params) => {
     expect(() => validateCanaryPlan({
       days: [], currency: "VND", total_cost: 200,

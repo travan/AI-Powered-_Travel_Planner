@@ -61,7 +61,7 @@ describe("shared deployment and runtime fallback configuration", () => {
     const directory = mkdtempSync(path.join(tmpdir(), "fallback-config-test-"));
     const script = fileURLToPath(new URL("../../apps/server/cloudflare/prepare-queue-config.mjs", import.meta.url));
     mkdirSync(path.join(directory, "apps/server"), { recursive: true });
-    const deploy = (sources: unknown[], limit = "5") => spawnSync(process.execPath, [script, "production"], {
+    const deploy = (sources: unknown[], limit = "5", percent = "100") => spawnSync(process.execPath, [script, "production"], {
       cwd: directory,
       env: {
         ...process.env,
@@ -70,7 +70,7 @@ describe("shared deployment and runtime fallback configuration", () => {
         DEPLOY_AI_FALLBACK_MAX_SOURCES: limit,
         JOURNEY_QUEUE_CONCURRENCY: "1",
         PLANNING_AI_CONCURRENCY: "1",
-        PLANNING_V2_PERCENT: "100",
+        PLANNING_V2_PERCENT: percent,
       },
       encoding: "utf8",
     });
@@ -91,6 +91,9 @@ describe("shared deployment and runtime fallback configuration", () => {
       expect(valid.status).toBe(0);
       const config = JSON.parse(readFileSync(output, "utf8"));
       expect(fallbackSources(config.vars.AI_FALLBACK_PROVIDERS)).toEqual([source]);
+      const v1 = deploy([], "5", "0");
+      expect(v1.status).toBe(0);
+      expect(JSON.parse(readFileSync(output, "utf8")).vars.PLANNING_V2_PERCENT).toBe("0");
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
