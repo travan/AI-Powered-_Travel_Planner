@@ -721,16 +721,25 @@ export class ItineraryService {
     );
     detail.issues = [...(detail.issues ?? []), ...qualityFor(detail)];
     detail = reconcileBudget(detail, request);
-    if (detail.issues?.some((issue) => issue.code === "PLACE_NAME_UNSPECIFIC"))
-      throw new PlanningGenerationError("AI_DAY_INVALID");
-    if (
-      input.catalogJob &&
-      detail.issues?.some(
-        (issue) =>
-          issue.severity === "error" || blockingCatalogIssues.has(issue.code),
-      )
-    )
-      throw new PlanningGenerationError("AI_DAY_INVALID");
+    const blockingIssues = detail.issues?.filter(
+      (issue) =>
+        issue.code === "PLACE_NAME_UNSPECIFIC" ||
+        (input.catalogJob &&
+          (issue.severity === "error" ||
+            blockingCatalogIssues.has(issue.code))),
+    );
+    if (blockingIssues?.length) {
+      const firstDay = detail.days.find(
+        (day) => day.id === blockingIssues[0]?.day_id,
+      );
+      throw new PlanningGenerationError("AI_DAY_INVALID", undefined, {
+        day: firstDay?.day_number,
+        issues: blockingIssues.slice(0, 5).map((issue) => ({
+          code: issue.code,
+          slot: "day",
+        })),
+      });
+    }
     if (flexibleDateNote && detail.seasonal_notes)
       detail.seasonal_notes.warnings = [
         ...(detail.seasonal_notes.warnings ?? []),

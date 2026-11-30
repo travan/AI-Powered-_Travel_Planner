@@ -225,6 +225,8 @@ describe("production canary authorization", () => {
         issue_1_slot: "return",
         issue_2_code: "secret response",
         issue_2_slot: "return",
+        issue_3_code: "PLACE_NAME_UNSPECIFIC",
+        issue_3_slot: "day",
         raw: "private",
         issue_6_code: "DAY_PRICE_INVALID",
         issue_6_slot: "breakfast",
@@ -233,6 +235,8 @@ describe("production canary authorization", () => {
       day: 10,
       issue_1_code: "DAY_ENTRY_INCOMPLETE",
       issue_1_slot: "return",
+      issue_3_code: "PLACE_NAME_UNSPECIFIC",
+      issue_3_slot: "day",
     });
   });
 });
