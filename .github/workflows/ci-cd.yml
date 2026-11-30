@@ -134,6 +134,7 @@ jobs:
         env:
           E2E_PLANNING_V2: "true"
           E2E_POSTGRES_URL: postgresql://travel_e2e:test-only@127.0.0.1:5432/travel_api_test
+          DOCUMENT_STORE: postgres
       - name: Test API persistence, private memory and approved spending
         run: pnpm exec playwright test --config playwright.server.config.ts
         env:
