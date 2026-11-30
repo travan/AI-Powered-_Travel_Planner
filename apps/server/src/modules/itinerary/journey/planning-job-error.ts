@@ -39,6 +39,7 @@ export function planningErrorParams(reason: unknown): Record<string, string> {
 }
 
 const dayIssueCodes = new Set([
+  "PLACE_NAME_UNSPECIFIC",
   "JOURNEY_DAY_ORDER",
   "JOURNEY_LEG_MISSING",
   "MEAL_MISSING",
