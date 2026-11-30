@@ -44,7 +44,7 @@ if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 250)
   throw new Error(
     "Set JOURNEY_QUEUE_CONCURRENCY to the measured concurrency limit.",
   );
-const percent = Number(process.env.PLANNING_V2_PERCENT || 100);
+const percent = Number(process.env.PLANNING_V2_PERCENT ?? 0);
 const aiConcurrency = Number(
   process.env.PLANNING_AI_CONCURRENCY || concurrency,
 );

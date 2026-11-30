@@ -55,12 +55,59 @@ function database() {
 }
 afterEach(() => vi.useRealTimers());
 describe("generation dispatch durability", () => {
+  it("recovers only a saved itinerary and never replays old supplement output", async () => {
+    const client = {
+      query: vi.fn(async (sql: string) => ({
+        rows: sql.startsWith("update itinerary_jobs j")
+          ? [{ id: "linked-job" }]
+          : [],
+      })),
+      release: vi.fn(),
+    };
+    const store = new GenerationStore(
+      { connect: vi.fn().mockResolvedValue(client) } as never,
+      {} as never,
+    );
+    expect(await store.recoverReceived("user", ["linked-job"])).toEqual([
+      "linked-job",
+    ]);
+    expect(
+      client.query.mock.calls.some(([sql]) =>
+        sql.includes("planning_generation_ai"),
+      ),
+    ).toBe(false);
+    expect(client.query).toHaveBeenCalledWith("commit");
+    expect(client.release).toHaveBeenCalledOnce();
+  });
+
   it("replays the stored fallback response without dispatching either provider twice", async () => {
     const db = database();
     const store = new GenerationStore({} as never, db.sql);
-    const primary = { supplementRaw: vi.fn(async () => { throw new PlanningGenerationError("AI_QUOTA_EXHAUSTED", undefined, undefined, "cloudflare"); }), getUsage: () => [] };
-    const secondary = { supplementRaw: vi.fn(async () => ({ response: { ok: true } })), getUsage: () => [] };
-    const work = (signal: AbortSignal) => supplementWithFallback({ primary, fallbacks: [{ id: "gemini", create: () => secondary }], signal, prompt: "", locale: "vi", schema: {}, onUsage: async () => {} });
+    const primary = {
+      supplementRaw: vi.fn(async () => {
+        throw new PlanningGenerationError(
+          "AI_QUOTA_EXHAUSTED",
+          undefined,
+          undefined,
+          "cloudflare",
+        );
+      }),
+      getUsage: () => [],
+    };
+    const secondary = {
+      supplementRaw: vi.fn(async () => ({ response: { ok: true } })),
+      getUsage: () => [],
+    };
+    const work = (signal: AbortSignal) =>
+      supplementWithFallback({
+        primary,
+        fallbacks: [{ id: "gemini", create: () => secondary }],
+        signal,
+        prompt: "",
+        locale: "vi",
+        schema: {},
+        onUsage: async () => {},
+      });
     expect(await store.once("g", work)).toEqual({ response: { ok: true } });
     expect(await store.once("g", work)).toEqual({ response: { ok: true } });
     expect(primary.supplementRaw).toHaveBeenCalledOnce();
@@ -72,11 +119,36 @@ describe("generation dispatch durability", () => {
     const store = new GenerationStore({} as never, db.sql);
     let rejectPrimary!: (error: Error) => void;
     const fallback = vi.fn();
-    const primary = { supplementRaw: () => new Promise<never>((_, reject) => { rejectPrimary = reject; }), getUsage: () => [] };
-    const result = expect(store.once("g", (signal) => supplementWithFallback({ primary, fallbacks: [{ id: "g1", create: fallback }], signal, prompt: "", locale: "vi", schema: {}, onUsage: async () => {} }))).rejects.toMatchObject({ response: { code: "AI_RESULT_UNKNOWN" } });
+    const primary = {
+      supplementRaw: () =>
+        new Promise<never>((_, reject) => {
+          rejectPrimary = reject;
+        }),
+      getUsage: () => [],
+    };
+    const result = expect(
+      store.once("g", (signal) =>
+        supplementWithFallback({
+          primary,
+          fallbacks: [{ id: "g1", create: fallback }],
+          signal,
+          prompt: "",
+          locale: "vi",
+          schema: {},
+          onUsage: async () => {},
+        }),
+      ),
+    ).rejects.toMatchObject({ response: { code: "AI_RESULT_UNKNOWN" } });
     await vi.advanceTimersByTimeAsync(120001);
     await result;
-    rejectPrimary(new PlanningGenerationError("AI_QUOTA_EXHAUSTED", undefined, undefined, "cloudflare"));
+    rejectPrimary(
+      new PlanningGenerationError(
+        "AI_QUOTA_EXHAUSTED",
+        undefined,
+        undefined,
+        "cloudflare",
+      ),
+    );
     await vi.advanceTimersByTimeAsync(0);
     expect(fallback).not.toHaveBeenCalled();
     expect(db.row?.state).toBe("unknown");

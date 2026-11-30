@@ -315,6 +315,19 @@ export function classifyCanaryResult(test, job, validationError) {
   return "failed";
 }
 
+export function hasModelComposedDetail(calls = []) {
+  return calls.some(
+    (call) =>
+      call.operation === "detail" &&
+      call.phase !== "supplement" &&
+      call.provider &&
+      call.model &&
+      Number.isFinite(call.output_tokens) &&
+      call.output_tokens > 0 &&
+      (call.outcome === undefined || call.outcome === "received"),
+  );
+}
+
 export async function runProductionCanary({
   base,
   commit,
@@ -331,7 +344,10 @@ export async function runProductionCanary({
     "HTTPS production API required",
   );
   assert.match(runId ?? "", /^[a-zA-Z0-9_-]{1,64}$/);
-  assert.ok(["compare", "promoted"].includes(mode), "Unknown canary mode");
+  assert.ok(
+    ["compare", "candidate", "promoted"].includes(mode),
+    "Unknown canary mode",
+  );
   const health = await request(new URL("/health", base), {
     signal: AbortSignal.timeout(20_000),
   }).then((response) => response.json());
@@ -343,7 +359,7 @@ export async function runProductionCanary({
   );
   assert.equal(
     health.planning_pipeline?.v2_percent,
-    mode === "compare" ? 0 : 100,
+    mode === "promoted" ? 100 : 0,
     "Unexpected rollout percentage",
   );
   const session = await canarySession(base, { request });
@@ -371,7 +387,7 @@ export async function runProductionCanary({
       ) + "\n",
     );
   try {
-    // Establish V2 results before spending tokens on the legacy baseline.
+    // Candidate checks only forced V2; ordinary traffic remains on V1 until promotion.
     for (const pipeline of mode === "compare" ? [2, 1] : [2]) {
       for (const test of selectedCases) {
         const started = Date.now();
@@ -387,7 +403,7 @@ export async function runProductionCanary({
         try {
           const headers = {
             "Idempotency-Key": `${runId}-${mode}-${test.id}-v${pipeline}`,
-            ...(mode === "compare"
+            ...(mode !== "promoted"
               ? { "X-Planning-Pipeline": `v${pipeline}` }
               : {}),
           };
@@ -445,13 +461,12 @@ export async function runProductionCanary({
             );
           if (pipeline === 2) {
             const usage = job.ai_usage ?? [];
-            assert.ok(
-              usage.length <= 21 &&
-                usage
-                  .slice(0, -1)
-                  .every((call) => call.outcome === "quota_rejected"),
-              "Unexpected V2 provider dispatches",
-            );
+            assert.ok(usage.length <= 21, "Unexpected V2 provider dispatches");
+            if (job.status === "complete")
+              assert.ok(
+                hasModelComposedDetail(usage),
+                "V2 success has no model-composed itinerary detail",
+              );
           }
           let validationError;
           if (job.status === "complete") {

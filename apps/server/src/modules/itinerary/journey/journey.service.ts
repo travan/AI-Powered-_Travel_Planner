@@ -17,7 +17,7 @@ import {
 import { workerRequestContext } from "../../../cloudflare/request-context.js";
 import { protectTranslationText } from "./translation-text.js";
 import { GenerationStore } from "../generation/generation.store.js";
-import { CatalogFirstPlanner } from "../generation/catalog-first-planner.js";
+import { generationKey } from "../generation/generation-input.js";
 import type { Snapshot } from "../generation/planning-data.js";
 import {
   generationError,
@@ -124,9 +124,6 @@ export class JourneyService implements OnModuleInit, OnModuleDestroy {
     @Optional()
     @Inject(GenerationStore)
     private readonly generations?: GenerationStore,
-    @Optional()
-    @Inject(CatalogFirstPlanner)
-    private readonly catalogFirst?: CatalogFirstPlanner,
   ) {}
   onModuleInit() {
     if (
@@ -173,18 +170,20 @@ export class JourneyService implements OnModuleInit, OnModuleDestroy {
     if (!Number.isInteger(percent) || percent < 0 || percent > 100)
       throw new Error("Invalid planning rollout percentage");
     const override = pipelineOverride(userId, pipeline);
-    // V2 currently supplements missing catalog slots but does not compose a
-    // complete itinerary with the model. Keep generation on AI-composed V1.
-    const internalV2 =
-      process.env.NODE_ENV !== "production" &&
-      process.env.PLANNING_V2_INTERNAL_TEST === "true";
-    if (override === 2 && !internalV2)
-      throw new HttpException(
-        { code: "PLANNING_V2_AI_COMPOSITION_UNAVAILABLE" },
-        409,
-      );
     const selected =
-      internalV2 && (override === 2 || (override !== 1 && percent === 100));
+      override === 2 ||
+      (override !== 1 &&
+        percent > 0 &&
+        (parseInt(
+          createHash("sha256")
+            .update(userId + generationKey(dto))
+            .digest("hex")
+            .slice(0, 8),
+          16,
+        ) /
+          0x100000000) *
+          100 <
+          percent);
     const context = workerRequestContext.getStore();
     if (
       selected &&
@@ -566,6 +565,7 @@ export class JourneyService implements OnModuleInit, OnModuleDestroy {
     let stage = "claim";
     let catalogJob: CatalogJob | undefined;
     const usage: Array<AiTokenUsage & { stage: string; day?: number }> = [];
+    let generatedDays: ItineraryDay[] = [];
     let outcome = "failed";
     let cacheHit = false;
     try {
@@ -630,7 +630,7 @@ export class JourneyService implements OnModuleInit, OnModuleDestroy {
           (parseInt(current.id.slice(0, 8), 16) / 0x100000000) * 100 <
             configured;
         if (
-          current.pipeline_version !== 2 &&
+          current.pipeline_version === 2 ||
           (current.planning_reuse ?? selected)
         ) {
           catalogJob = {
@@ -682,17 +682,9 @@ export class JourneyService implements OnModuleInit, OnModuleDestroy {
             );
           },
         };
-        const result =
-          job.pipeline_version === 2
-            ? await this.catalogFirst!.generate({
-                ...generateOptions,
-                job: {
-                  id: job.id,
-                  generation_id: job.generation_id!,
-                  claim_token: job.claim_token,
-                },
-              })
-            : await this.itineraries.generate(generateOptions);
+        // V2 owns durable admission and queueing; the model composes each fresh
+        // itinerary from the catalog instead of a deterministic slot assembler.
+        const result = await this.itineraries.generate(generateOptions);
         if (result.status === "unsupported") {
           const status =
             result.code === "AI_UNAVAILABLE"
@@ -705,6 +697,9 @@ export class JourneyService implements OnModuleInit, OnModuleDestroy {
         if (result.status !== "cached" || !result.itinerary_id)
           throw new Error("Missing itinerary ID");
         cacheHit = result.cache_hit === true;
+        generatedDays = result.cache_hit
+          ? []
+          : ((result.result as Itinerary | undefined)?.days ?? []);
         itineraryId = result.itinerary_id;
       }
       stage = "persist";
@@ -793,7 +788,9 @@ export class JourneyService implements OnModuleInit, OnModuleDestroy {
                 ?.checkpoint<Snapshot>(job.generation_id!)
                 .catch(() => undefined)
             : undefined;
-        const days = checkpoint?.days ?? catalogJob?.progress.days ?? [];
+        const days = generatedDays.length
+          ? generatedDays
+          : (checkpoint?.days ?? catalogJob?.progress.days ?? []);
         const aiDays = days.filter((day) => {
           if (checkpoint?.schedule && checkpoint.items) {
             const scheduled = checkpoint.schedule.find(

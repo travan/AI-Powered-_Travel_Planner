@@ -1,13 +1,145 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pipelineOverride } from "../../../../../../apps/server/src/modules/itinerary/journey/pipeline-selection";
-import { budgetErrorParams, validationErrorParams } from "../../../../../../apps/server/src/modules/itinerary/journey/planning-job-error";
+import {
+  budgetErrorParams,
+  validationErrorParams,
+} from "../../../../../../apps/server/src/modules/itinerary/journey/planning-job-error";
 import { JourneyService } from "../../../../../../apps/server/src/modules/itinerary/journey/journey.service";
+import { malaysiaSingaporeRequest } from "../../../../fixtures/malaysia-singapore-request";
+import { workerRequestContext } from "../../../../../../apps/server/src/cloudflare/request-context";
 
 afterEach(() => vi.unstubAllEnvs());
 describe("production canary authorization", () => {
+  it("admits production V2 jobs through the durable generation store", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("RUNTIME_TARGET", "cloudflare");
+    vi.stubEnv("PLANNING_V2_PERCENT", "100");
+    const admit = vi.fn().mockResolvedValue("v2-job");
+    const queue = { send: vi.fn().mockResolvedValue(undefined) };
+    const service = new JourneyService(
+      {} as never,
+      {} as never,
+      {} as never,
+      { admit } as never,
+    );
+    const request = malaysiaSingaporeRequest();
+    const result = await workerRequestContext.run(
+      { pool: {} as never, queue },
+      () => service.enqueue("user", request),
+    );
+    expect(admit).toHaveBeenCalledWith("user", request, undefined);
+    expect(queue.send).toHaveBeenCalledWith({ jobId: "v2-job" });
+    expect(result.job_id).toBe("v2-job");
+  });
+
+  it("allows the authorized V2 canary while general rollout is zero", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("RUNTIME_TARGET", "cloudflare");
+    vi.stubEnv("PLANNING_V2_PERCENT", "0");
+    vi.stubEnv("PLANNING_CANARY_USER_IDS", "canary-user");
+    const admit = vi.fn().mockResolvedValue("canary-job");
+    const service = new JourneyService(
+      {} as never,
+      {} as never,
+      {} as never,
+      { admit } as never,
+    );
+    await workerRequestContext.run(
+      { pool: {} as never, queue: { send: vi.fn().mockResolvedValue(undefined) } },
+      () =>
+        service.enqueue(
+          "canary-user",
+          malaysiaSingaporeRequest(),
+          undefined,
+          "v2",
+        ),
+    );
+    expect(admit).toHaveBeenCalledOnce();
+  });
+
+  it("composes V2 through the model planner and stores day-phase usage", async () => {
+    const day = {
+      day_number: 1,
+      city: "Da Nang",
+      activities: [{ name: "Museum", evidence: { source: "ai_suggestion" } }],
+    };
+    const job = {
+      id: "a0000000-0000-4000-8000-000000000001",
+      user_id: "user",
+      kind: "generate",
+      pipeline_version: 2,
+      generation_id: "generation",
+      claim_token: "claim",
+      attempts: 1,
+      payload: { dto: malaysiaSingaporeRequest() },
+    };
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ rows: [job] })
+      .mockResolvedValue({ rows: [] });
+    const generate = vi.fn(async ({ onUsage }) => {
+      onUsage({
+        operation: "detail",
+        phase: "day",
+        provider: "cloudflare",
+        model: "test-model",
+        input_tokens: 100,
+        output_tokens: 50,
+        total_tokens: 150,
+        outcome: "received",
+      });
+      return {
+        status: "cached" as const,
+        itinerary_id: "itinerary",
+        cache_hit: false,
+        result: { days: [day] },
+      };
+    });
+    const service = new JourneyService(
+      { query },
+      { generate } as never,
+      {} as never,
+      { checkpoint: vi.fn().mockResolvedValue(undefined) } as never,
+    );
+    await service.processNextJob(job.id);
+    expect(generate).toHaveBeenCalledOnce();
+    expect(generate.mock.calls[0]?.[0]).toMatchObject({
+      userId: "user",
+      catalogJob: { id: job.id, claimToken: "claim" },
+    });
+    const usageWrite = query.mock.calls.find(([sql]) =>
+      String(sql).includes("insert into planning_ai_attempts"),
+    );
+    expect(usageWrite?.[1]?.[3]).toBe("catalog_v2");
+    expect(JSON.parse(usageWrite?.[1]?.[7])).toEqual([
+      expect.objectContaining({
+        phase: "day",
+        stage: "day",
+        output_tokens: 50,
+        outcome: "received",
+      }),
+    ]);
+  });
+
   it("keeps only safe estimate amounts and route diagnostics", () => {
-    expect(budgetErrorParams({ estimated_total: 16170000, budget_total: 10000075, currency: "VND", raw: "private" })).toEqual({ estimated_total: 16170000, budget_total: 10000075, currency: "VND" });
-    expect(validationErrorParams({ issue_1_code: "JOURNEY_LEG_MISSING", issue_1_slot: "day" })).toEqual({ issue_1_code: "JOURNEY_LEG_MISSING", issue_1_slot: "day" });
+    expect(
+      budgetErrorParams({
+        estimated_total: 16170000,
+        budget_total: 10000075,
+        currency: "VND",
+        raw: "private",
+      }),
+    ).toEqual({
+      estimated_total: 16170000,
+      budget_total: 10000075,
+      currency: "VND",
+    });
+    expect(
+      validationErrorParams({
+        issue_1_code: "JOURNEY_LEG_MISSING",
+        issue_1_slot: "day",
+      }),
+    ).toEqual({ issue_1_code: "JOURNEY_LEG_MISSING", issue_1_slot: "day" });
   });
   it("expires admitted V2 jobs even while the general rollout is zero", async () => {
     vi.stubEnv("PLANNING_V2_PERCENT", "0");

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   classifyCanaryResult,
+  hasModelComposedDetail,
   runProductionCanary,
   validateCanaryPlan,
 } from "../../scripts/check-production-generation.mjs";
@@ -64,6 +65,8 @@ describe("production generation gate", () => {
             {
               provider: "cloudflare",
               model: "test",
+              operation: "detail",
+              phase: pipeline === 2 ? "day" : undefined,
               input_tokens: 10,
               output_tokens: 20,
             },
@@ -272,6 +275,38 @@ describe("production generation gate", () => {
       await fs.rm(directory, { recursive: true, force: true });
     }
   });
+  it("forces V2 at zero percent and rejects a V1 candidate job", async () => {
+    vi.stubEnv("PLANNING_CANARY_EMAIL", "ci@example.test");
+    vi.stubEnv("PLANNING_CANARY_PASSWORD", "test-password");
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "planning-candidate-test-"));
+    let submitted;
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const request = async (url, init = {}) => {
+      const pathname = new URL(url).pathname;
+      const result = pathname === "/health"
+        ? { deploy_commit: "candidate", planning_pipeline: { v2_percent: 0, queue_bound: true } }
+        : pathname === "/api/auth/session"
+          ? { user: { id: "ci" }, session: { access_token: "private" } }
+          : pathname === "/api/itinerary/generate"
+            ? (submitted = init, { job_id: "wrong-pipeline" })
+            : { status: "complete", pipeline_version: 1, usage_recorded: true, ai_usage: [], itinerary_id: "plan" };
+      return new Response(JSON.stringify(result));
+    };
+    try {
+      await expect(runProductionCanary({
+        base: "https://example.test", commit: "candidate", runId: "candidate-test",
+        mode: "candidate", request, output: directory,
+        testCases: [{ id: "single", promoted: true, request: {} }],
+      })).rejects.toThrow("V2 production gate failed");
+      expect(submitted.headers["X-Planning-Pipeline"]).toBe("v2");
+      const report = JSON.parse(await fs.readFile(path.join(directory, "candidate.json"), "utf8"));
+      expect(report.cases[0]).toMatchObject({ pipeline: 2, pipeline_actual: 1, status: "failed" });
+      expect(report.cases[0].error).toContain("Job used the wrong pipeline");
+    } finally {
+      log.mockRestore();
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+  });
   it("never accepts AI/system failure or malformed success as business rejection", () => {
     const test = { allowConstraintFailure: true };
     expect(
@@ -301,6 +336,15 @@ describe("production generation gate", () => {
       ),
     ).toBe("failed");
     expect(() => validateCanaryPlan({ days: [] }, { num_days: 10 })).toThrow();
+  });
+  it("accepts composed detail and rejects supplement-only V2 usage", () => {
+    const call = { provider: "cloudflare", model: "test", operation: "detail", output_tokens: 25, outcome: "received" };
+    expect(hasModelComposedDetail([{ ...call, phase: "day" }])).toBe(true);
+    expect(hasModelComposedDetail([{ ...call, phase: "detail" }])).toBe(true);
+    expect(hasModelComposedDetail([{ ...call, provider: "openai" }])).toBe(true);
+    expect(hasModelComposedDetail([{ ...call, phase: "supplement" }])).toBe(false);
+    expect(hasModelComposedDetail([{ ...call, phase: "day", output_tokens: 0 }])).toBe(false);
+    expect(hasModelComposedDetail([{ ...call, phase: "day", outcome: "invalid_output" }])).toBe(false);
   });
   it("uses the actual nested native session contract without leaking the token", async () => {
     vi.stubEnv("PLANNING_CANARY_EMAIL", "ci@example.test");
