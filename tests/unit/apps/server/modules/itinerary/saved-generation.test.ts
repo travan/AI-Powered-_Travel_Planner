@@ -51,7 +51,7 @@ describe("saved itinerary responses", () => {
     ])
       expect(recoverableSavedGeneration(snapshot(), raw)).toBe(false);
   });
-  it("requeues an expired received response once, clears stale assembled days, and never edits the AI ledger", async () => {
+  it("does not replay an old supplement response as a composed itinerary", async () => {
     const query = vi.fn(async (sql: string, _params?: unknown[]) => {
       if (sql.includes("returning j.id::text")) return { rows: [] };
       if (sql.startsWith("select count")) return { rows: [{ count: 0 }] };
@@ -73,15 +73,11 @@ describe("saved itinerary responses", () => {
       { connect: async () => ({ query, release }) } as never,
       {} as never,
     );
-    expect(await store.recoverReceived("owner", ["job"])).toEqual(["job"]);
+    expect(await store.recoverReceived("owner", ["job"])).toEqual([]);
     const checkpoint = query.mock.calls.find(([sql]) =>
       sql.startsWith("update planning_generations"),
     );
-    expect(checkpoint?.[1]?.[1]).toMatchObject({
-      days: [],
-      display_recovery_version: 1,
-      warnings: [{ code: "SAVED_AI_RESPONSE_RECOVERED", severity: "warning" }],
-    });
+    expect(checkpoint).toBeUndefined();
     expect(
       query.mock.calls.some(([sql]) =>
         /(?:insert into|update|delete from) planning_generation_ai/.test(sql),
@@ -90,12 +86,12 @@ describe("saved itinerary responses", () => {
     expect(query.mock.calls.at(-1)?.[0]).toBe("commit");
     expect(release).toHaveBeenCalledOnce();
   });
-  it("respects admission capacity and rolls back failures", async () => {
+  it("rolls back failed linked-itinerary recovery", async () => {
     for (const fail of [false, true]) {
       const query = vi.fn(async (sql: string) => {
-        if (sql.startsWith("select count")) {
+        if (sql.startsWith("update itinerary_jobs j")) {
           if (fail) throw new Error("database unavailable");
-          return { rows: [{ count: 5 }] };
+          return { rows: [] };
         }
         return { rows: [] };
       });

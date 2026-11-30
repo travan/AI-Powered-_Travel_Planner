@@ -59,6 +59,8 @@ export default defineConfig({
         MONGODB_URI: "mongodb://127.0.0.1:27017",
         JWT_SECRET: "isolated-e2e-secret-at-least-32-characters",
         AI_PROVIDER: "ollama",
+        PLANNING_V2_PERCENT:
+          process.env.E2E_PLANNING_V2 === "true" ? "100" : "0",
         OLLAMA_BASE_URL: "http://127.0.0.1:3349/v1",
         OVERPASS_BASE_URL: "http://127.0.0.1:3349/overpass",
         WEATHER_CONTACT_URL: "https://travel.example.test",
