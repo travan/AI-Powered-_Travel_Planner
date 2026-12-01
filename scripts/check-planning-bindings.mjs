@@ -19,11 +19,6 @@ export function verifyFallbackSecrets(config, settings) {
 }
 
 export async function verifyPlanningBindings(config, api) {
-  if (
-    Number(config.vars?.PLANNING_V2_PERCENT ?? 0) === 0 &&
-    !config.vars?.PLANNING_CANARY_USER_IDS?.trim()
-  )
-    return;
   const producer = config.queues?.producers?.find(
     (p) => p.binding === "JOURNEY_QUEUE",
   );

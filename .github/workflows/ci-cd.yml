@@ -261,8 +261,6 @@ jobs:
       API_BASE_URL: ${{ secrets.PRODUCTION_API_BASE_URL }}
       TRAVEL_PRODUCTION_CONFIG: ${{ secrets.TRAVEL_PRODUCTION_CONFIG }}
       REQUIRE_PRIVATE_DEPLOY_CONFIG: "true"
-      PLANNING_CANARY_EMAIL: ${{ secrets.PLANNING_CANARY_EMAIL }}
-      PLANNING_CANARY_PASSWORD: ${{ secrets.PLANNING_CANARY_PASSWORD }}
       DEPLOY_AI_PROVIDER: ${{ vars.AI_PROVIDER || 'cloudflare' }}
       DEPLOY_AI_FALLBACK_PROVIDERS: ${{ vars.AI_FALLBACK_PROVIDERS }}
       DEPLOY_AI_FALLBACK_MAX_SOURCES: ${{ vars.AI_FALLBACK_MAX_SOURCES || '5' }}
@@ -271,7 +269,6 @@ jobs:
       ANTHROPIC_MODEL: ${{ vars.ANTHROPIC_MODEL }}
       OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
       GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
-      PLANNING_CANARY_RUN_ID: ci-${{ github.run_id }}
     permissions:
       contents: read
     concurrency:
@@ -299,10 +296,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Prepare dedicated production canary account
-        run: node scripts/prepare-production-canary.mjs
-
-      - name: Stage V2 canary without public traffic
+      - name: Configure V2 candidate without public traffic
         env:
           JOURNEY_QUEUE_CONCURRENCY: "1"
           PLANNING_V2_PERCENT: "0"
@@ -348,72 +342,16 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm dlx wrangler@4.155.0 deploy --config "$WRANGLER_CONFIG" --var DEPLOY_COMMIT:${{ github.sha }}
 
-      - name: Verify staged revision and planner API
+      - name: Verify deployed revision and planner API
         env:
           API_BASE_URL: ${{ secrets.PRODUCTION_API_BASE_URL }}
           EXPECTED_DEPLOY_COMMIT: ${{ github.sha }}
           EXPECTED_PLANNING_V2_PERCENT: "0"
-          EXPECTED_PLANNING_CANARY: "true"
         run: node scripts/smoke-cloudflare.mjs
       - name: Verify deployed producer, consumer and dead-letter queue
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node scripts/check-planning-bindings.mjs
-
-      - name: Verify canary V2 generation before promotion
-        env:
-          API_BASE_URL: ${{ secrets.PRODUCTION_API_BASE_URL }}
-          EXPECTED_DEPLOY_COMMIT: ${{ github.sha }}
-          PLANNING_CANARY_MODE: candidate
-        run: node scripts/check-production-generation.mjs
-
-      - name: Promote verified V2 to all traffic
-        id: promote_v2
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          JOURNEY_QUEUE_CONCURRENCY: "1"
-          PLANNING_V2_PERCENT: "100"
-          PLANNING_AI_CONCURRENCY: "1"
-        run: |
-          node apps/server/cloudflare/prepare-queue-config.mjs production
-          pnpm dlx wrangler@4.155.0 deploy --dry-run --config "$WRANGLER_CONFIG"
-          pnpm dlx wrangler@4.155.0 deploy --config "$WRANGLER_CONFIG" --var DEPLOY_COMMIT:${{ github.sha }}
-
-      - name: Verify promoted revision and planner API
-        env:
-          API_BASE_URL: ${{ secrets.PRODUCTION_API_BASE_URL }}
-          EXPECTED_DEPLOY_COMMIT: ${{ github.sha }}
-          EXPECTED_PLANNING_V2_PERCENT: "100"
-          EXPECTED_PLANNING_CANARY: "true"
-        run: node scripts/smoke-cloudflare.mjs
-
-      - name: Verify ordinary V2 generation on production
-        env:
-          API_BASE_URL: ${{ secrets.PRODUCTION_API_BASE_URL }}
-          EXPECTED_DEPLOY_COMMIT: ${{ github.sha }}
-          PLANNING_CANARY_MODE: promoted
-        run: node scripts/check-production-generation.mjs
-
-      - name: Roll back V2 promotion after failed verification
-        if: failure() && (steps.promote_v2.outcome == 'success' || steps.promote_v2.outcome == 'failure')
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          JOURNEY_QUEUE_CONCURRENCY: "1"
-          PLANNING_V2_PERCENT: "0"
-          PLANNING_AI_CONCURRENCY: "1"
-        run: |
-          node apps/server/cloudflare/prepare-queue-config.mjs production
-          pnpm dlx wrangler@4.155.0 deploy --config "$WRANGLER_CONFIG" --var DEPLOY_COMMIT:${{ github.sha }}
-
-      - name: Preserve production evidence even on failure
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: planning-production-${{ github.sha }}-${{ github.run_id }}
-          path: |
-            test-results/production-generation/
-          if-no-files-found: warn
-          retention-days: 7
 
   deploy:
     name: Deploy to Vercel
