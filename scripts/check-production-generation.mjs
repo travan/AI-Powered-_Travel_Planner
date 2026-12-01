@@ -566,6 +566,10 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
+  if (process.env.PLANNING_CANARY_DEDICATED_QUOTA !== "true")
+    throw new Error(
+      "Live generation canary requires an isolated provider quota; automated production tests must use mocks.",
+    );
   await runProductionCanary({
     base: process.env.API_BASE_URL,
     commit: process.env.EXPECTED_DEPLOY_COMMIT,

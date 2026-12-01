@@ -6,4 +6,6 @@ Prefer improvements to existing modules. Do not hardcode destinations, venues, s
 
 Before a PR, review every changed file for scope, SOLID boundaries, patterns, duplicate code, data lineage, and secrets. Run typecheck, build, unit, E2E, and security gates relevant to the change. State which checks actually passed, which are mocked, and which could not run.
 
+Never spend production model quota shared with users on automated tests or deployment canaries. Use mock providers in CI; live model validation requires a separately billed quota and an explicit, isolated test environment. Do not automatically promote an unverified V2 rollout.
+
 Create a `codex/` PR after local gates pass. Inspect CI on the PR and fix failures. Merge only when the requested behavior is demonstrated, required checks pass, and the review is clean. Do not report a token total unless tooling provides one; keep updates and final answers concise.

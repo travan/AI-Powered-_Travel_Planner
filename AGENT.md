@@ -29,6 +29,7 @@ Run the relevant focused tests while implementing, then the full gates before PR
 2. `pnpm test:security` and the security workflow's dependency/content checks. Use `pnpm test:security:e2e` when auth, user data, provider access, or database permissions change.
 3. `pnpm test:e2e:server` with an isolated local `E2E_POSTGRES_URL`, plus affected web/mobile Playwright specs. The server E2E config rejects nonlocal or non-test databases. Do not run destructive fixtures against the application or production database.
 4. Review `git diff --check`, migrations, source URLs, and the final changed-file list. Record command, exit status, and the tested environment. A failed or skipped gate is unresolved until fixed or explicitly reported.
+5. Keep automated tests and deployment checks off production model quota shared with users. Use provider mocks in CI. Run live model validation only on an isolated environment with separate billing and explicit authorization; never silently promote an unverified pipeline.
 
 ## 5. PR, CI, and merge
 

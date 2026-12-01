@@ -54,6 +54,14 @@ describe("deployed planning resources", () => {
     await verifyPlanningBindingsWithRetry(config, api(), { sleep });
     expect(sleep).not.toHaveBeenCalled();
   });
+  it("verifies the queue while public V2 rollout is zero", async () => {
+    const request = api();
+    await verifyPlanningBindings(
+      { ...config, vars: { PLANNING_V2_PERCENT: "0" } },
+      request,
+    );
+    expect(request).toHaveBeenCalled();
+  });
   it("still fails when the deployed queue is persistently wrong", async () => {
     const sleep = vi.fn();
     await expect(
