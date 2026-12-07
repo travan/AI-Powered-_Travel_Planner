@@ -131,6 +131,12 @@ test.describe("web first-party local authentication", () => {
   test("local password recovery uses the common API and accepts an emailed token", async ({
     page,
   }) => {
+    const accountLookups: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/auth/account-exists") {
+        accountLookups.push(request.method());
+      }
+    });
     await page.route("**/api/auth/forgot-password", async (route) => {
       expect(route.request().postDataJSON()).toEqual({
         email: "traveler@horizon.test",
@@ -140,11 +146,9 @@ test.describe("web first-party local authentication", () => {
     await page.goto("/login");
     await page.getByTestId("web-auth-email").fill("traveler@horizon.test");
     await page.getByTestId("web-auth-password").focus();
-    await expect(
-      page.getByTestId("web-auth-account-checking"),
-    ).not.toBeVisible();
     await page.getByTestId("web-auth-forgot-password").click();
     await expect(page.getByTestId("web-auth-success")).toBeVisible();
+    expect(accountLookups).toEqual([]);
     await page.route("**/api/auth/reset-password", async (route) => {
       expect(route.request().postDataJSON()).toEqual({
         token: "a".repeat(64),

@@ -36,10 +36,6 @@ export class AuthService {
     @Inject(USER_REPOSITORY) private readonly users: UserRepository,
   ) {}
 
-  accountExists(email: string): Promise<boolean> {
-    return this.users.existsByEmail(email);
-  }
-
   async signup(input: {
     dto: SignupDto;
     jwt: JwtSigner;

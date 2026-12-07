@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { accountExistsQueryDto, loginDto, signupDto } from "./auth.dto";
+import { loginDto, signupDto } from "./auth.dto";
 
 describe("auth DTO validation", () => {
-  it("normalizes email input for account checks and login", () => {
-    expect(accountExistsQueryDto.parse({ email: "  Host@Horizon.Local " })).toEqual({
-      email: "host@horizon.local",
-    });
+  it("normalizes email input for login", () => {
     expect(loginDto.parse({ email: "  Linh@Horizon.Local ", password: "demo123456" })).toEqual({
       email: "linh@horizon.local",
       password: "demo123456",

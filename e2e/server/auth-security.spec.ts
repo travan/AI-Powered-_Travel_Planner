@@ -6,6 +6,48 @@ const { Client } = createRequire(`${process.cwd()}/apps/server/package.json`)(
   "pg",
 );
 
+test("CORS rejects foreign origins on normal requests and preflights", async ({
+  request,
+}) => {
+  const path = "/api/auth/me";
+  const foreignOrigin = "https://foreign.test.invalid";
+  const allowedOrigin = "http://127.0.0.1:3348";
+
+  for (const response of [
+    await request.get(path, { headers: { origin: foreignOrigin } }),
+    await request.fetch(path, {
+      method: "OPTIONS",
+      headers: {
+        origin: foreignOrigin,
+        "access-control-request-method": "GET",
+      },
+    }),
+  ]) {
+    expect(response.status()).toBe(403);
+    expect(response.headers()["access-control-allow-origin"]).toBeUndefined();
+    expect(response.headers().vary?.split(/,\s*/)).toContain("Origin");
+  }
+
+  const allowed = await request.get(path, { headers: { origin: allowedOrigin } });
+  expect(allowed.status()).toBe(401);
+  expect(allowed.headers()["access-control-allow-origin"]).toBe(allowedOrigin);
+  expect(allowed.headers()["access-control-allow-credentials"]).toBe("true");
+
+  const preflight = await request.fetch(path, {
+    method: "OPTIONS",
+    headers: {
+      origin: allowedOrigin,
+      "access-control-request-method": "GET",
+    },
+  });
+  expect(preflight.status()).toBe(204);
+  expect(preflight.headers()["access-control-allow-origin"]).toBe(allowedOrigin);
+
+  const noOrigin = await request.get(path);
+  expect(noOrigin.status()).toBe(401);
+  expect(noOrigin.headers()["access-control-allow-origin"]).toBeUndefined();
+});
+
 test("real login sessions: rotation, hashed storage, forgery, revocation, expiry and cookie-only requests", async ({
   request,
 }) => {
@@ -28,6 +70,15 @@ test("real login sessions: rotation, hashed storage, forgery, revocation, expiry
     const initial = await registration.json();
     userId = initial.user.id;
     const firstToken = initial.session.access_token;
+
+    for (const candidate of [email, `missing-${randomUUID()}@test.invalid`]) {
+      const lookup = await request.get("/api/auth/account-exists", {
+        params: { email: candidate },
+      });
+      expect(lookup.status()).toBe(404);
+      expect(await lookup.json()).not.toHaveProperty("exists");
+    }
+
     const stored = await db.query(
       "select password_hash from users where id = $1",
       [userId],

@@ -41,11 +41,6 @@ const server = createServer(async (req, res) => {
     return sendJson(res, 200, { status: "ok" });
   }
 
-  if (req.method === "GET" && pathname === "/api/auth/account-exists") {
-    const email = (url.searchParams.get("email") ?? "").trim().toLowerCase();
-    return sendJson(res, 200, { exists: localAuthAccounts.has(email) });
-  }
-
   if (req.method === "POST" && pathname === "/api/auth/register") {
     const body = await readJsonBody(req);
     const email =

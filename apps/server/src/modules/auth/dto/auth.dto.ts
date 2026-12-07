@@ -17,12 +17,6 @@ function trimOptionalString({ value }: { value: unknown }): unknown {
   return trimmed || undefined;
 }
 
-export class AccountExistsQueryDto {
-  @Transform(normalizeEmail)
-  @IsEmail()
-  email!: string;
-}
-
 export class SignupDto {
   @Transform(normalizeEmail)
   @IsEmail()

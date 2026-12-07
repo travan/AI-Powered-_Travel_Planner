@@ -5,7 +5,6 @@ import {
   createUserSession,
   getUserById,
   revokeUserSession,
-  userExistsByEmail,
   verifyLocalUserCredentials,
 } from "../../../db/auth-store.js";
 import { conflict, notFound, ok, unauthorized, type ServiceResult } from "../../../shared/application/service-result.js";
@@ -34,10 +33,6 @@ type JwtSigner = {
 };
 
 export class AuthService {
-  accountExists(email: string): Promise<boolean> {
-    return userExistsByEmail(email);
-  }
-
   async signup(input: {
     dto: SignupDto;
     jwt: JwtSigner;

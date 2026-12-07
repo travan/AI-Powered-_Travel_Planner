@@ -101,23 +101,6 @@ export async function generateItinerary(
   return res.json() as Promise<GenerateResponse>;
 }
 
-export async function checkAccountExists(
-  email: string,
-): Promise<boolean | null> {
-  try {
-    const res = await fetchWithLocalSession(
-      getApiUrl(`/api/auth/account-exists?email=${encodeURIComponent(email)}`),
-    );
-    if (!res.ok) return null;
-    const payload = (await res.json()) as { exists?: boolean };
-    return typeof payload.exists === "boolean" ? payload.exists : null;
-  } catch {
-    // Account existence is only an optional UX hint. A temporary API/network
-    // failure must not crash the auth form while the user is typing.
-    return null;
-  }
-}
-
 export async function createSearchDraft(body: {
   guest_key: string;
   email_hint?: string;

@@ -4,7 +4,6 @@ import {
   createUserSession,
   getUserById,
   revokeUserSession,
-  userExistsByEmail,
   verifyLocalUserCredentials,
 } from "../../../db/auth-store.js";
 import { AuthService } from "./auth.service";
@@ -14,7 +13,6 @@ vi.mock("../../../db/auth-store.js", () => ({
   createUserSession: vi.fn(),
   getUserById: vi.fn(),
   revokeUserSession: vi.fn(),
-  userExistsByEmail: vi.fn(),
   verifyLocalUserCredentials: vi.fn(),
 }));
 
@@ -95,10 +93,8 @@ describe("AuthService", () => {
   });
 
   it("gets current user and revokes logout token through repositories", async () => {
-    vi.mocked(userExistsByEmail).mockResolvedValue(true);
     vi.mocked(getUserById).mockResolvedValue(user);
 
-    await expect(service.accountExists(user.email)).resolves.toBe(true);
     await expect(service.getMe(user.id)).resolves.toMatchObject({ ok: true });
     await expect(service.logout("token")).resolves.toEqual({ ok: true });
     expect(revokeUserSession).toHaveBeenCalledWith("token");

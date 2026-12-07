@@ -84,14 +84,6 @@ export class PostgresUserRepository implements UserRepository {
     return result.rows[0] ? mapUser(result.rows[0]) : null;
   }
 
-  async existsByEmail(email: string): Promise<boolean> {
-    const result = await this.sql.query<{ exists: boolean }>(
-      "select exists(select 1 from users where email = $1) as exists",
-      [normalizeEmail(email)],
-    );
-    return Boolean(result.rows[0]?.exists);
-  }
-
   async createSession(input: SessionTokens): Promise<{ expiresAt: number }> {
     const db = await this.pool.connect();
     try {

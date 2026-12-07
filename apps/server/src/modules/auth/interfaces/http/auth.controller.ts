@@ -6,7 +6,6 @@ import {
   HttpCode,
   Inject,
   Post,
-  Query,
   UseGuards,
   Req,
   Res,
@@ -34,7 +33,6 @@ import {
 } from "../../../../shared/nest/http-errors.js";
 import { AuthService } from "../../application/auth.service.js";
 import {
-  AccountExistsQueryDto,
   LoginDto,
   SignupDto,
   ForgotPasswordDto,
@@ -63,11 +61,6 @@ export class AuthController {
   @HttpCode(200)
   resetPassword(@Body() dto: ResetPasswordDto) {
     return this.recovery.reset(dto.token, dto.password);
-  }
-
-  @Get("account-exists")
-  async accountExists(@Query() query: AccountExistsQueryDto) {
-    return { exists: await this.auth.accountExists(query.email) };
   }
 
   @Post("register")

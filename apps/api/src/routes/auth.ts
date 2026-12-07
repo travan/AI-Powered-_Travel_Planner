@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { authService } from "../modules/auth/application/auth.service.js";
-import { accountExistsQueryDto, loginDto, signupDto } from "../modules/auth/dto/auth.dto.js";
+import { loginDto, signupDto } from "../modules/auth/dto/auth.dto.js";
 import { parseDto, sendServiceError } from "../shared/http/validation.js";
 
 type AuthenticatedUser = {
@@ -32,13 +32,6 @@ export async function authRoutes(fastify: FastifyInstance) {
 
     return reply.send(result.value);
   };
-
-  fastify.get<{ Querystring: { email?: string } }>("/auth/account-exists", async (request, reply) => {
-    const query = parseDto(accountExistsQueryDto, request.query, reply);
-    if (!query) return;
-
-    return reply.send({ exists: await authService.accountExists(query.email) });
-  });
 
   fastify.post("/auth/register", register);
   fastify.post("/auth/session", createSession);
