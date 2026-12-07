@@ -49,7 +49,10 @@ SMTP acceptance confirms relay handoff, not delivery to the recipient's inbox.
 Pull requests run tests without production configuration. Production deployment
 requires green build, coverage, web/mobile E2E, database and security checks,
 followed by migration checks, deployment, revision smoke and Queue/consumer/DLQ
-verification. Automated deployment checks use no production inference. The Queue
+verification. Automated deployment checks use no production inference.
+Live-model candidate checks require the separate quota and isolated environment
+described in the [planning canary runbook](planning-production-canary.md).
+The Queue
 check retries metadata propagation up to 12 times, five seconds apart, and still
 fails persistent configuration errors.
 

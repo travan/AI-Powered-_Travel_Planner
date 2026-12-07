@@ -22,9 +22,11 @@ let cloudCreated = false;
 const generationTables = [
   "planning_generations",
   "planning_generation_ai",
+  "planning_generation_ai_stages",
   "planning_admission_capacity",
   "planning_ai_slots",
   "planning_submission_keys",
+  "event_occurrences",
 ];
 try {
   await setup.query(`do $$ begin
@@ -85,6 +87,8 @@ try {
           `insert into ${schema}.users(email,password_hash) values('db-role@test.invalid','fixture') returning id`,
         );
         await db.query(`set local role ${role}`);
+        for (const table of ["event_occurrences", "planning_generation_ai_stages"])
+          await db.query(`select count(*) from ${schema}.${table}`);
         const {
           rows: [job],
         } = await db.query(

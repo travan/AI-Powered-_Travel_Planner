@@ -103,7 +103,7 @@ test("V2 persists a model-composed itinerary and durable usage", async ({
       [jobId],
     );
     expect(recorded.rows).toEqual([
-      expect.objectContaining({ strategy: "catalog_v2", ai_days: 1 }),
+      expect.objectContaining({ strategy: "shared_ai_v2", ai_days: 1 }),
     ]);
   } finally {
     if (userId) {

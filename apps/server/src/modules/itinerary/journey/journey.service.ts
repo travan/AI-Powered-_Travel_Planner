@@ -664,6 +664,27 @@ export class JourneyService implements OnModuleInit, OnModuleDestroy {
         const generateOptions = {
           userId: job.user_id,
           catalogJob,
+          ...(current.pipeline_version === 2 &&
+          current.generation_id &&
+          this.generations
+            ? {
+                aiExecution: {
+                  run: <T>(
+                    executionStage: string,
+                    requestFingerprint: string,
+                    work: (signal: AbortSignal) => Promise<T>,
+                  ) =>
+                    this.generations!.runStage({
+                      generationId: current.generation_id!,
+                      jobId: current.id,
+                      claimToken: current.claim_token,
+                      stage: executionStage,
+                      requestFingerprint,
+                      work,
+                    }),
+                },
+              }
+            : {}),
           onUsage: (entry: AiTokenUsage) =>
             usage.push({
               ...entry,
@@ -819,7 +840,7 @@ export class JourneyService implements OnModuleInit, OnModuleDestroy {
               job.id,
               job.attempts,
               job.pipeline_version === 2
-                ? "catalog_v2"
+                ? "shared_ai_v2"
                 : catalogJob
                   ? "catalog"
                   : "legacy",

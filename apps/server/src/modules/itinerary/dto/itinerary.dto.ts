@@ -84,7 +84,7 @@ export class GenerateItineraryDto {
   @IsOptional()
   @IsInt()
   @Min(1)
-  @Max(30)
+  @Max(45)
   num_days?: number;
 
   @IsOptional()

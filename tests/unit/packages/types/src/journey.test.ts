@@ -76,6 +76,19 @@ const plan = (): Itinerary => ({
   },
 });
 describe("complete journey rules", () => {
+  it("accepts 31 to 45 day multi-destination trips and rejects longer trips", () => {
+    const input = request();
+    delete input.start_date;
+    delete input.end_date;
+    input.cities = ["da-nang", "hue"];
+    input.planning!.journey.destinations = input.cities;
+    input.num_days = 31;
+    expect(validatePlanning(input).issues.some((issue) => issue.code === "TRIP_LENGTH")).toBe(false);
+    input.num_days = 45;
+    expect(validatePlanning(input).issues.some((issue) => issue.code === "TRIP_LENGTH")).toBe(false);
+    input.num_days = 46;
+    expect(validatePlanning(input).issues.some((issue) => issue.code === "TRIP_LENGTH")).toBe(true);
+  });
   it("rejects equal/reversed exact dates while duration-based day trips remain valid", () => {
     const input = request();
     input.end_date = input.start_date;

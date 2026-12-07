@@ -9,7 +9,11 @@ import type {
   ScopedPrice,
 } from "@travel/types";
 import type { CityPlanningData } from "../../cities/domain/city.entity.js";
-import { availableOnDate } from "../generation/event-date.js";
+import { availableOnDate, eventForEvidence } from "../generation/event-date.js";
+import {
+  assessRepeatedVisits,
+  type RepeatVisitContext,
+} from "../generation/distinct-visits.js";
 import * as types from "@travel/types";
 const {
   hasPriceEvidence,
@@ -114,7 +118,15 @@ export function enrichTravel(
   if (input) {
     for (const day of out.days)
       for (const activity of day.activities) {
-        activity.evidence = undefined;
+        const city = resolveCity(cities, day.city_slug ?? day.city);
+        const event = city && eventForEvidence(
+          city.activities,
+          activity.evidence?.source_id,
+          city.slug,
+          day.date,
+        );
+        if (!event || norm(event.title) !== norm(activity.name))
+          activity.evidence = undefined;
         if (activity.price) activity.price.status = "estimated";
       }
     for (const item of [...out.hotels, ...out.restaurants])
@@ -143,6 +155,24 @@ export function enrichTravel(
     item.city_slug = city.slug;
     item.city = city.name.en ?? city.slug;
     item.country = city.country;
+    const sourcedEvent = date
+      ? eventForEvidence(city.activities, item.evidence?.source_id, city.slug, date)
+      : undefined;
+    if (sourcedEvent?.event && norm(sourcedEvent.title) === norm(item.name)) {
+      item.address = "";
+      item.lat = undefined;
+      item.lon = undefined;
+      item.google_place_id = undefined;
+      item.map_precision = "search";
+      item.maps_link = mapUrl(item);
+      item.evidence = {
+        source: "catalog",
+        source_id: sourcedEvent.id,
+        verified_at: sourcedEvent.event.verified_at,
+        url: sourcedEvent.event.source_url,
+      };
+      return;
+    }
     const match = city.places.find(
       (p) =>
         norm(p.name) === norm(item.name) && availableOnDate(p.tags, date ?? ""),
@@ -554,6 +584,7 @@ const minutes = timelineMinutes;
 export function itineraryQuality(
   plan: Pick<Itinerary, "days" | "locale">,
   input?: ItineraryInput,
+  repeatContext?: RepeatVisitContext,
 ): PlanningIssue[] {
   const issues: PlanningIssue[] = [];
   const add = (code: string, message: string, day_id?: string) =>
@@ -733,7 +764,7 @@ export function itineraryQuality(
         );
       if (visits.includes(a)) {
         const key = `${day.city_slug ?? day.city}:${norm(a.name)}`;
-        if (used.has(key))
+        if (used.has(key) && !repeatContext)
           add(
             "REPEATED_PLACE",
             vi
@@ -752,6 +783,42 @@ export function itineraryQuality(
           );
       }
     }
+  }
+  if (repeatContext) {
+    const repeat = assessRepeatedVisits(plan.days, repeatContext);
+    const labels: Record<string, [string, string]> = {
+      REPEAT_TRIP_TOO_SHORT: [
+        "Hành trình chưa đủ dài để lặp địa điểm tham quan.",
+        "This trip is too short to revisit a sightseeing venue.",
+      ],
+      REPEAT_ALTERNATIVES_UNCHECKED: [
+        "Chưa kiểm tra đủ nguồn để xác nhận không còn địa điểm thay thế phù hợp.",
+        "Suitable alternatives have not been checked against trusted sources.",
+      ],
+      REPEAT_ALTERNATIVE_AVAILABLE: [
+        "Vẫn có địa điểm thay thế phù hợp trong dữ liệu đã kiểm tra.",
+        "A suitable alternative remains in the checked source data.",
+      ],
+      REPEAT_DATED_EVENT: [
+        "Sự kiện theo ngày không được lặp khi nguồn chưa xác nhận lần diễn ra khác.",
+        "A dated event cannot repeat without a separately sourced occurrence.",
+      ],
+      REPEAT_LIMIT_EXCEEDED: [
+        "Số lượt tham quan lặp vượt 30% tổng lượt tham quan.",
+        "Repeated sightseeing exceeds 30% of all sightseeing visits.",
+      ],
+    };
+    for (const violation of repeat.violations)
+      issues.push({
+        code: violation.code,
+        severity: "error",
+        day_id: violation.day.id,
+        params: {
+          repeat_count: repeat.repeatCount,
+          max_repeats: repeat.maxRepeats,
+        },
+        message: `${vi ? labels[violation.code]![0] : labels[violation.code]![1]} ${violation.activity.name}`,
+      });
   }
   if (input?.planning?.dining_preferences.allergies.length)
     add(

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Activity, Itinerary, ItineraryDay } from "@travel/types";
-import { omitRepeatedVisits } from "../../../../../../apps/server/src/modules/itinerary/generation/distinct-visits";
+import {
+  assessRepeatedVisits,
+  omitRepeatedVisits,
+  repeatPolicyForTrip,
+} from "../../../../../../apps/server/src/modules/itinerary/generation/distinct-visits";
 import { reconcileBudget } from "../../../../../../apps/server/src/modules/itinerary/enrichment/travel-enrichment";
 import { validateCanaryPlan } from "../../../../../../scripts/check-production-generation.mjs";
 import names from "../../../../fixtures/ha-giang-repeated-visits.json";
@@ -43,6 +47,85 @@ function days(proposals: string[][]): ItineraryDay[] {
   }));
 }
 describe("distinct generated sightseeing", () => {
+  it("opens repeats at 10 days for one destination and 31 days for multiple destinations", () => {
+    expect(repeatPolicyForTrip(9, 1).eligible).toBe(false);
+    expect(repeatPolicyForTrip(10, 1).eligible).toBe(true);
+    expect(repeatPolicyForTrip(30, 2).eligible).toBe(false);
+    expect(repeatPolicyForTrip(31, 2).eligible).toBe(true);
+    expect(repeatPolicyForTrip(31, 3).eligible).toBe(true);
+  });
+
+  it("allows a long-trip revisit only after checked alternatives are exhausted", () => {
+    const proposals = Array.from({ length: 10 }, (_, index) => [
+      index === 9 ? "Place 1" : `Place ${index + 1}`,
+    ]);
+    const planDays = days(proposals);
+    const checked = new Map(planDays.map((day) => [day.day_number, [] as string[]]));
+    const context = {
+      totalDays: 10,
+      destinationCount: 1,
+      feasibleVenueNamesByDay: checked,
+    };
+    expect(assessRepeatedVisits(planDays, context)).toMatchObject({
+      repeatCount: 1,
+      maxRepeats: 3,
+      violations: [],
+    });
+    expect(omitRepeatedVisits(planDays, context)).toBe(0);
+    checked.set(10, ["Unused alternative"]);
+    expect(assessRepeatedVisits(planDays, context).violations).toEqual([
+      expect.objectContaining({ code: "REPEAT_ALTERNATIVE_AVAILABLE" }),
+    ]);
+  });
+
+  it("enforces the 30 percent cap and keeps confirmed repeats visible as conflicts", () => {
+    const planDays = days([
+      ["A"], ["B"], ["C"], ["D"], ["E"], ["F"],
+      ["A"], ["B"], ["C"], ["D"],
+    ]);
+    const context = {
+      totalDays: 10,
+      destinationCount: 1,
+      feasibleVenueNamesByDay: new Map(
+        planDays.map((day) => [day.day_number, [] as string[]]),
+      ),
+    };
+    const assessment = assessRepeatedVisits(planDays, context);
+    expect(assessment.repeatCount).toBe(4);
+    expect(assessment.maxRepeats).toBe(3);
+    expect(assessment.violations).toContainEqual(
+      expect.objectContaining({ code: "REPEAT_LIMIT_EXCEEDED" }),
+    );
+    planDays[9]!.activities[0]!.locked = true;
+    expect(omitRepeatedVisits(planDays, context)).toBeGreaterThan(0);
+    expect(planDays[9]!.activities[0]!.name).toBe("D");
+    const final = assessRepeatedVisits(planDays, context);
+    expect(final.repeatCount).toBeLessThanOrEqual(final.maxRepeats);
+  });
+
+  it("blocks a repeated dated event without a separately sourced occurrence", () => {
+    const planDays = days(Array.from({ length: 10 }, (_, index) => [
+      index === 9 ? "Festival" : index === 0 ? "Festival" : `Place ${index}`,
+    ]));
+    for (const day of [planDays[0]!, planDays[9]!])
+      day.activities[0]!.evidence = {
+        source: "catalog",
+        source_id: "event:11111111-1111-1111-1111-111111111111",
+      };
+    const assessment = assessRepeatedVisits(planDays, {
+      totalDays: 10,
+      destinationCount: 1,
+      feasibleVenueNamesByDay: new Map(
+        planDays.map((day) => [day.day_number, [] as string[]]),
+      ),
+      datedEventSourceIds: new Set([
+        "event:11111111-1111-1111-1111-111111111111",
+      ]),
+    });
+    expect(assessment.violations).toContainEqual(
+      expect.objectContaining({ code: "REPEAT_DATED_EVENT" }),
+    );
+  });
   it("removes the recorded Ha Giang repeats without emptying later full days", () => {
     const planDays = days(names);
     const originalTimes = new Map(
@@ -230,7 +313,7 @@ describe("distinct generated sightseeing", () => {
     } as Itinerary;
     expect(() =>
       validateCanaryPlan(reconcileBudget(structuredClone(plan)), request),
-    ).toThrow("Repeated sightseeing venue");
+    ).toThrow("Sightseeing repeated before the trip-length threshold");
     omitRepeatedVisits(plan.days);
     reconcileBudget(plan);
     expect(() => validateCanaryPlan(plan, request)).not.toThrow();

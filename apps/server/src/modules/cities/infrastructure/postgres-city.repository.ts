@@ -25,6 +25,21 @@ type CityRow = {
 
 type CityPlaceRow = CityPlace;
 type CityActivityRow = CityActivity;
+type EventRow = {
+  id: string;
+  source: string;
+  source_event_id: string;
+  source_url: string;
+  license_url: string;
+  title: string;
+  city_slug: string;
+  local_start_date: string;
+  local_end_date: string;
+  timezone: string;
+  status: "scheduled" | "cancelled" | "postponed";
+  observed_at: string;
+  verified_at: string;
+};
 
 // tsx exposes this CommonJS workspace package through default; bundlers use named exports.
 const { slugifyCityName } =
@@ -106,6 +121,7 @@ export class PostgresCityRepository implements CityRepository {
   async findForPlanning(
     value: string,
     catalogLimit?: number,
+    dateRange?: { start_date?: string; end_date?: string },
   ): Promise<CityPlanningData | null> {
     const result = await this.sql.query<CityRow>(
       `select slug, name, country, timezone, currency, lat, lon, popular
@@ -121,7 +137,7 @@ export class PostgresCityRepository implements CityRepository {
     const row = result.rows[0];
     if (!row) return null;
 
-    const [places, catalogPlaces, activities] = await Promise.all([
+    const [places, catalogPlaces, activities, events] = await Promise.all([
       this.sql.query<CityPlaceRow>(
         `select id::text, last_verified_at::text, lat, lon, google_place_id,
                 contact_info->>'source_url' as source_url, current_name as name,
@@ -181,6 +197,24 @@ export class PostgresCityRepository implements CityRepository {
          limit $2`,
         [row.slug, catalogLimit ?? 30],
       ),
+      dateRange?.start_date && dateRange.end_date
+        ? this.sql.query<EventRow>(
+            `select id::text,source,source_event_id,source_url,license_url,
+                    title,city_slug,local_start_date::text,local_end_date::text,
+                    timezone,status,observed_at::text,verified_at::text
+             from event_occurrences
+             where city_slug=$1 and status='scheduled'
+               and local_start_date <= $3::date and local_end_date >= $2::date
+               and verified_at <= now() and verified_at >= now()-interval '1 day'
+             order by local_start_date,title,id limit $4`,
+            [
+              row.slug,
+              dateRange.start_date,
+              dateRange.end_date,
+              catalogLimit ?? 30,
+            ],
+          )
+        : Promise.resolve({ rows: [] as EventRow[] }),
     ]);
 
     return {
@@ -189,7 +223,37 @@ export class PostgresCityRepository implements CityRepository {
         0,
         catalogLimit ?? 40,
       ),
-      activities: activities.rows,
+      activities: [
+        ...activities.rows,
+        ...events.rows.map((event): CityActivity => {
+          const occurrenceId = `event:${event.id}`;
+          return {
+            id: occurrenceId,
+            title: event.title,
+            category: "event",
+            tags: [`event_date:${event.local_start_date}`],
+            estimated_cost: null,
+            currency: row.currency,
+            duration_minutes: null,
+            source: event.source,
+            source_url: event.source_url,
+            last_verified_at: event.verified_at,
+            event: {
+              occurrence_id: occurrenceId,
+              source_id: event.source_event_id,
+              source_url: event.source_url,
+              license_url: event.license_url,
+              city_slug: event.city_slug,
+              local_start_date: event.local_start_date,
+              local_end_date: event.local_end_date,
+              timezone: event.timezone,
+              status: event.status,
+              observed_at: event.observed_at,
+              verified_at: event.verified_at,
+            },
+          };
+        }),
+      ],
     };
   }
 

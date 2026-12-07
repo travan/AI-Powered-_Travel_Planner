@@ -1,4 +1,8 @@
-import { omitRepeatedVisits } from "./distinct-visits.js";
+import {
+  assessRepeatedVisits,
+  omitRepeatedVisits,
+  type RepeatVisitContext,
+} from "./distinct-visits.js";
 import type { Activity, Itinerary, ScopedPrice } from "@travel/types";
 import * as types from "@travel/types";
 import {
@@ -8,6 +12,7 @@ import {
   reconcileBudget,
 } from "../enrichment/travel-enrichment.js";
 import { generationError } from "./generation-error.js";
+import { eventEligibleOnDate } from "./event-date.js";
 import {
   matchesHours,
   planningWarning,
@@ -18,6 +23,63 @@ import {
 } from "./planning-data.js";
 const { upgradeJourneyPlan, hasPriceEvidence } =
   (types as unknown as { default?: typeof types }).default ?? types;
+
+function checkedRepeatContext(snapshot: Snapshot): RepeatVisitContext {
+  const feasibleVenueNamesByDay = new Map<number, string[]>();
+  const datedEventSourceIds = new Set<string>();
+  const now = Date.now();
+  const fresh = (source: string, checked?: string) => {
+    const date = Date.parse(checked ?? "");
+    return (
+      !["ai_generated", "user_submission", "user_added"].includes(source) &&
+      Number.isFinite(date) &&
+      date <= now &&
+      now - date <= 180 * 86_400_000
+    );
+  };
+  for (const scheduled of snapshot.schedule) {
+    const city = snapshot.destinations.find(
+      (destination) => destination.selected === scheduled.destination,
+    )?.city;
+    if (!city) continue;
+    const places = city.places
+      .filter(
+        (place) =>
+          fresh(place.source, place.last_verified_at) &&
+          !place.tags.some((tag) => tag.startsWith("event_date:")),
+      )
+      .map((place) => place.name);
+    const activities = city.activities
+      .filter((activity) => {
+        if (activity.event) {
+          datedEventSourceIds.add(activity.event.occurrence_id);
+          return eventEligibleOnDate(
+            activity.event,
+            city.slug,
+            scheduled.date,
+            now,
+          );
+        }
+        return (
+          fresh(activity.source, activity.last_verified_at) &&
+          !activity.tags.some((tag) => tag.startsWith("event_date:"))
+        );
+      })
+      .map((activity) => activity.title);
+    const names = [...places, ...activities];
+    if (names.length || city.source_alternatives_checked)
+      feasibleVenueNamesByDay.set(scheduled.day, names);
+  }
+  for (const item of Object.values(snapshot.items))
+    if (item.id && item.tags?.some((tag) => tag.startsWith("event_date:")))
+      datedEventSourceIds.add(item.id);
+  return {
+    totalDays: snapshot.input.num_days ?? snapshot.days.length,
+    destinationCount: new Set(snapshot.destinations.map((dest) => dest.selected)).size,
+    feasibleVenueNamesByDay,
+    datedEventSourceIds,
+  };
+}
 
 export function assembleDay(snapshot: Snapshot, day: SlotDay) {
   const input = snapshot.input;
@@ -284,7 +346,8 @@ export function completePlan(snapshot: Snapshot): Itinerary {
       per_day: 0,
     },
   };
-  const removedVisits = omitRepeatedVisits(plan.days);
+  const repeatContext = checkedRepeatContext(snapshot);
+  const removedVisits = omitRepeatedVisits(plan.days, repeatContext);
   if (!snapshot.legs.length && cities.length === 1) {
     const local =
       snapshot.items[`${snapshot.destinations[0]!.selected}/local/daily`];
@@ -335,7 +398,7 @@ export function completePlan(snapshot: Snapshot): Itinerary {
   );
   const quality = [
     ...itineraryRouteIssues(enriched, input, cities),
-    ...itineraryQuality(enriched, input),
+    ...itineraryQuality(enriched, input, repeatContext),
   ];
   if (quality.some((issue) => issue.code === "PLACE_NAME_UNSPECIFIC"))
     generationError("PLANNING_DATA_INSUFFICIENT", "proposal_name_unspecific");
@@ -403,19 +466,14 @@ export function completePlan(snapshot: Snapshot): Itinerary {
           ? "Ưu tiên quán ăn độc lập; cần xác nhận trực tiếp, các gợi ý chưa được bảo đảm là quán độc lập."
           : "Independent dining is preferred; confirm directly, suggested venues are not guaranteed independent.",
     });
-  const visits = new Set<string>();
-  for (const day of enriched.days)
-    for (const a of day.activities.filter((a) => a.kind === "visit")) {
-      const id = `${day.city_slug}:${venueIdentity(a.name)}`;
-      if (visits.has(id))
-        planningWarning(
-          snapshot,
-          "REPEATED_PLACE",
-          `Địa điểm ${a.name} bị lặp trong hành trình; cần kiểm tra và thay thế nếu muốn.`,
-          `${a.name} repeats across the trip; review and replace if needed.`,
-        );
-      visits.add(id);
-    }
+  const repeats = assessRepeatedVisits(enriched.days, repeatContext);
+  if (repeats.repeatCount && !repeats.violations.length)
+    planningWarning(
+      snapshot,
+      "REPEATED_PLACE_WITHIN_LIMIT",
+      `${repeats.repeatCount} lượt tham quan được lặp (tối đa ${repeats.maxRepeats}) vì không còn lựa chọn phù hợp trong dữ liệu nguồn đã kiểm tra; hãy xác nhận điều kiện thực tế trước khi đi.`,
+      `${repeats.repeatCount} sightseeing visits repeat (maximum ${repeats.maxRepeats}) because the checked source data has no suitable alternative; confirm current conditions before travel.`,
+    );
   if (Object.values(snapshot.items).some((i) => i.source === "ai_suggestion"))
     enriched.issues.push({
       code: "AI_SUGGESTIONS_UNVERIFIED",
@@ -430,6 +488,9 @@ export function completePlan(snapshot: Snapshot): Itinerary {
     ...(snapshot.warnings ?? []).filter(
       (issue) => issue.code !== "REPEATED_PLACE",
     ),
-  ].map((issue) => ({ ...issue, severity: "warning" as const }));
+  ].map((issue) => ({
+    ...issue,
+    severity: issue.code.startsWith("REPEAT_") ? issue.severity : ("warning" as const),
+  }));
   return enriched;
 }

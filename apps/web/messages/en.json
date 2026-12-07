@@ -1006,7 +1006,7 @@
     "DATE_INVALID": "Departure or return date is invalid.",
     "DATE_ORDER": "The return date must be after departure.",
     "END_DATE_REQUIRED": "Choose an end date or use number of days.",
-    "TRIP_LENGTH": "The trip must be between 1 and 30 days.",
+    "TRIP_LENGTH": "The trip must be between 1 and 45 days.",
     "TRAVELERS_INVALID": "At least one adult and at most 20 travelers; children's ages must be 0–17.",
     "ROOMS_INVALID": "Choose between 1 and 20 rooms.",
     "TIME_INVALID": "Travel time is invalid.",
@@ -1117,7 +1117,7 @@
   "plannerUX": {
     "intro": "Where are you starting, and where would you like to go? Everything else can be suggested.",
     "required_legend": "Required information. Other settings have defaults or can be suggested.",
-    "days_hint": "Default: 3 days. You can keep this or adjust it (1–30 days).",
+    "days_hint": "Default: 3 days. You can keep this or adjust it (1–45 days).",
     "adults_hint": "Default: 2 adults. Add children under optional group settings.",
     "settings_title": "View recommended settings",
     "settings_hint": "No need to fill in more. Transport and costs are suggested unless you set your own preferences. The app does not make bookings.",

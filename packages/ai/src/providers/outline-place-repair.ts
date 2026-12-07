@@ -11,7 +11,7 @@ export function duplicateOutlinePlaces(days: Day[]) {
   const seen = new Set<string>();
   return days.flatMap((day, dayIndex) =>
     day.places.flatMap((name, placeIndex) => {
-      const normalized = key(name);
+      const normalized = `${key(day.city)}:${key(name)}`;
       if (seen.has(normalized))
         return [
           {
