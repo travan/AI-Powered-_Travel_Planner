@@ -110,7 +110,7 @@ describe("production canary authorization", () => {
     const usageWrite = query.mock.calls.find(([sql]) =>
       String(sql).includes("insert into planning_ai_attempts"),
     );
-    expect(usageWrite?.[1]?.[3]).toBe("catalog_v2");
+    expect(usageWrite?.[1]?.[3]).toBe("shared_ai_v2");
     expect(JSON.parse(usageWrite?.[1]?.[7])).toEqual([
       expect.objectContaining({
         phase: "day",

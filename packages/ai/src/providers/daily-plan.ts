@@ -164,6 +164,14 @@ export function dailyOutlinePrompt(
   overview: ItineraryOverview,
   cities: PreFetchedCityData[],
 ): string {
+  const destinationCount = new Set(input.cities).size;
+  const repeatEligible =
+    destinationCount === 1
+      ? overview.total_days >= 10
+      : destinationCount >= 2 && overview.total_days > 30;
+  const repeatInstruction = repeatEligible
+    ? "Prefer distinct sightseeing venues. Revisit only after suitable unused places in the checked, date-eligible source data are exhausted; count each later visit toward a maximum of floor(30% of all sightseeing visits). Give each revisit a different worthwhile on-site plan. Never repeat a dated event without separately sourced occurrences."
+    : "Do not revisit a sightseeing venue; the trip does not meet the long-trip threshold.";
   const journey = input.planning?.journey;
   const route = journey
     ? {
@@ -187,7 +195,7 @@ export function dailyOutlinePrompt(
         ),
       )}. For EVERY day include destination_slug from this list, covering all selected destinations in order. For a country destination choose a concrete city within that country; city must name the city, not the country. Transport legs must connect those concrete cities and the origin/endpoint.`
     : "";
-  return `Plan a geographically clustered, varied ${overview.total_days}-day trip OUTLINE, not the detailed timeline yet. Write all prose in ${language(input)}.\nROUTE (ordered, origin and endpoint are separate from sightseeing destinations): ${JSON.stringify(route ?? null)}${countryRoute}\nTRAVELER: ${JSON.stringify(input)}\nCATALOG: ${JSON.stringify(cities.map((c) => ({ city: c.city, places: c.places, hotels: c.hotels, restaurants: c.restaurants })))}\nGive each day a DIFFERENT named area/theme and ${visitsPerDay(input)} DISTINCT real sightseeing places. Do not reuse a place or an evening venue across days. Use general knowledge for proposed named public places when the catalog is empty; keep them as unverified suggestions. For a full-day theme park use all_day=true and 3 specific areas/experiences within that park, with a lunch break between morning and afternoon. Follow requested destinations and exact days. No side trips to other cities unless requested.\n${priceRule(input.currency)}\nIf staying type=none, return hotels=[]; if already_booked, retain the supplied hotel name and room count as the route anchor. Suggest one lodging AREA per overnight city if no verified hotel exists; stars=0, city, rooms, nights, nightly_estimate (per room/night), estimate_basis="planning_estimate", estimate_assumption (room standard, taxes uncertainty, total rooms x nights). Include estimated outbound/return main travel and airport transfers in transport_summary, with price, transport_kind and options=[]; do not include local day passes here (they are budgeted in each day). Unknown departure/arrival times must stay unknown; do not invent flight times.\nReturn JSON: {"title":"trip title","overview":"2 sentences; include conditional arrival/departure assumptions if times unknown","days":[{"day_number":1,"city":"city","title":"unique area/theme","places":["specific morning place","different morning place","afternoon place","evening place"],"all_day":false}],"hotels":[{"name":"suggested lodging area","city":"city","stars":0,"rooms":1,"nights":${Math.max(0, overview.total_days - 1)},"nightly_estimate":number,"estimate_basis":"planning_estimate","estimate_assumption":"room/night budgeting assumptions","price_per_night":"labelled planning estimate","price_range":"","booking_url":"","airbnb_url":"","address":"","maps_link":"","note":"why this area suits the route"}],"transport_summary":[{"segment":"label","from":"origin","to":"destination","recommended_mode":"flight|train|bus|taxi|walk|other","transport_kind":"flight|airport_transfer|intercity","price":{"amount":number,"currency":"${input.currency}","scope":"person","status":"estimated","basis":"planning_estimate","assumption":"route and budgeting assumptions; not a quote"},"options":[]}]}.`;
+  return `Plan a geographically clustered, varied ${overview.total_days}-day trip OUTLINE, not the detailed timeline yet. Write all prose in ${language(input)}.\nROUTE (ordered, origin and endpoint are separate from sightseeing destinations): ${JSON.stringify(route ?? null)}${countryRoute}\nTRAVELER: ${JSON.stringify(input)}\nCATALOG: ${JSON.stringify(cities.map((c) => ({ city: c.city, places: c.places, hotels: c.hotels, restaurants: c.restaurants })))}\nGive each day a DIFFERENT named area/theme and ${visitsPerDay(input)} specific real sightseeing places. ${repeatInstruction} Avoid reusing an evening experience. Use general knowledge for proposed named public places when the catalog is empty; keep them as unverified suggestions. For a full-day theme park use all_day=true and 3 specific areas/experiences within that park, with a lunch break between morning and afternoon. Follow requested destinations and exact days. No side trips to other cities unless requested.\n${priceRule(input.currency)}\nIf staying type=none, return hotels=[]; if already_booked, retain the supplied hotel name and room count as the route anchor. Suggest one lodging AREA per overnight city if no verified hotel exists; stars=0, city, rooms, nights, nightly_estimate (per room/night), estimate_basis="planning_estimate", estimate_assumption (room standard, taxes uncertainty, total rooms x nights). Include estimated outbound/return main travel and airport transfers in transport_summary, with price, transport_kind and options=[]; do not include local day passes here (they are budgeted in each day). Unknown departure/arrival times must stay unknown; do not invent flight times.\nReturn JSON: {"title":"trip title","overview":"2 sentences; include conditional arrival/departure assumptions if times unknown","days":[{"day_number":1,"city":"city","title":"unique area/theme","places":["specific morning place","different morning place","afternoon place","evening place"],"all_day":false}],"hotels":[{"name":"suggested lodging area","city":"city","stars":0,"rooms":1,"nights":${Math.max(0, overview.total_days - 1)},"nightly_estimate":number,"estimate_basis":"planning_estimate","estimate_assumption":"room/night budgeting assumptions","price_per_night":"labelled planning estimate","price_range":"","booking_url":"","airbnb_url":"","address":"","maps_link":"","note":"why this area suits the route"}],"transport_summary":[{"segment":"label","from":"origin","to":"destination","recommended_mode":"flight|train|bus|taxi|walk|other","transport_kind":"flight|airport_transfer|intercity","price":{"amount":number,"currency":"${input.currency}","scope":"person","status":"estimated","basis":"planning_estimate","assumption":"route and budgeting assumptions; not a quote"},"options":[]}]}.`;
 }
 
 type Slot = {
@@ -381,6 +389,17 @@ export async function generateDailyPlan(
       ),
     ),
   ];
+  const destinationCount = new Set(input.cities).size;
+  const repeatEligible =
+    destinationCount === 1
+      ? overview.total_days >= 10
+      : destinationCount >= 2 && overview.total_days > 30;
+  // A sparse checked catalog permits the model to propose a revisit, but the
+  // server still checks date-eligible alternatives before accepting it.
+  const mayProposeRepeat =
+    repeatEligible &&
+    catalogNames.length > 0 &&
+    catalogNames.length < overview.total_days * visitsPerDay(input);
   // A hard enum is useful only when a single destination can supply the whole trip.
   // Otherwise the model may propose unverified places in the correct city.
   const restrictCatalog =
@@ -467,6 +486,11 @@ export async function generateDailyPlan(
       return ["Return exactly the requested number of day outlines."];
     const seen = new Set<string>(),
       errors: string[] = [];
+    const totalPlaces = days.reduce(
+      (sum, day) => sum + (Array.isArray(day.places) ? day.places.length : 0),
+      0,
+    );
+    let repeatCount = 0;
     for (const [i, day] of days.entries()) {
       if (
         day.day_number !== i + 1 ||
@@ -488,11 +512,14 @@ export async function generateDailyPlan(
           errors.push("Place names must be strings, not objects.");
           continue;
         }
-        const k = key(name);
-        if (seen.has(k))
-          errors.push(
-            `Repeated place: ${name}; replace with a different real place.`,
-          );
+        const k = `${key(day.city)}:${key(name)}`;
+        if (seen.has(k)) {
+          repeatCount++;
+          if (!mayProposeRepeat || repeatCount > Math.floor(totalPlaces * 0.3))
+            errors.push(
+              `Repeated place: ${name}; replace with a different real place.`,
+            );
+        }
         seen.add(k);
       }
     }
@@ -565,7 +592,7 @@ export async function generateDailyPlan(
       dayOutline,
       date,
     );
-    const prompt = `Write ONLY the detailed timeline for day ${dayOutline.day_number}/${overview.total_days}, in ${language(input)}. Never drop a requested slot.\nTRAVELER: ${JSON.stringify(input)}\nDESTINATION CONTEXT: ${JSON.stringify(destinationContext(input, [{ id: dayOutline.destination_slug ?? input.cities[0]!, city: dayOutline.city }]))}\nDINING POLICY: independent_only is a preference; do not claim unverified venues meet it. Allergies and explicit required restrictions remain mandatory.\nTODAY'S ROUTE (use these places; do not substitute previously used places): ${JSON.stringify(dayOutline)}\nPREVIOUS DAYS' VISITS (do not repeat): ${JSON.stringify(used)}\nLODGING: ${JSON.stringify(outline.hotels)}\nREQUIRED SLOTS: ${JSON.stringify(slots)}\n${priceRule(input.currency)}\nFor each slot return a specific name and 3 useful sentences: concrete on-site plan (or dish/drink for meals), why it fits this route, and a practical tip. Visit and meal descriptions must be about 35-55 words; logistics may be shorter but must be useful and non-empty. Avoid generic praise. Each visit slot has an explicit place_name: its name and description MUST refer to that exact venue. Never move or substitute places between slots. In a full-day park, morning and afternoon are different parts of the same visit separated by lunch, not overlapping events. For a full-day park, budget admission ONLY in morning_1; afternoon_1 has amount=0 with assumption that the same admission is already counted in morning_1. Respect all supplied dietary restrictions, allergies and confirmed bookings. Never guarantee allergen safety; ask for direct confirmation. Cafe is not a meal replacement. Breakfast/lunch/dinner each need an actual local dish and a nearby venue or named dining area. For Japan trips with local-food preferences, propose Japanese dishes (for example onigiri, tamago sando, miso soup, udon, okonomiyaki), not Vietnamese pho or com tam unless explicitly requested. Use price scope=person for meals/tickets. local_transport price is an allowance for ALL local rides that day, excluding airport transfers; return costs 0 with assumption that the day's local allowance already covers it. Check-in/out cost 0 because room costs are in hotels, not charged again. Return means back to lodging, except last day it means the final departure point. Do not invent a flight departure time. If arrival/departure is unknown, explicitly describe the first/last day as conditional, not a confirmed travel schedule.\nReturn JSON {"activities":{"breakfast":{"name":"specific meal","description":"3 useful sentences","reason":"one short reason","alternative":"nearby fallback or empty","travel_minutes":null,"price":{"amount":number,"currency":"${input.currency}","scope":"person|group","status":"estimated","basis":"planning_estimate","assumption":"specific allowance assumption, not a quote"}},"other_slot_id":{"name":"use the exact place_name when provided","description":"3 useful sentences","reason":"one short reason","alternative":"","travel_minutes":null,"price":{"amount":number,"currency":"${input.currency}","scope":"person","status":"estimated","basis":"planning_estimate","assumption":"what this allowance covers"}}}}. Return EVERY required slot as an object key.`;
+    const prompt = `Write ONLY the detailed timeline for day ${dayOutline.day_number}/${overview.total_days}, in ${language(input)}. Never drop a requested slot.\nTRAVELER: ${JSON.stringify(input)}\nDESTINATION CONTEXT: ${JSON.stringify(destinationContext(input, [{ id: dayOutline.destination_slug ?? input.cities[0]!, city: dayOutline.city }]))}\nDINING POLICY: independent_only is a preference; do not claim unverified venues meet it. Allergies and explicit required restrictions remain mandatory.\nTODAY'S ROUTE (use these places; do not substitute previously used places): ${JSON.stringify(dayOutline)}\nPREVIOUS DAYS' VISITS (keep the exact outline; a long-trip revisit needs a different worthwhile on-site plan): ${JSON.stringify(used)}\nLODGING: ${JSON.stringify(outline.hotels)}\nREQUIRED SLOTS: ${JSON.stringify(slots)}\n${priceRule(input.currency)}\nFor each slot return a specific name and 3 useful sentences: concrete on-site plan (or dish/drink for meals), why it fits this route, and a practical tip. Visit and meal descriptions must be about 35-55 words; logistics may be shorter but must be useful and non-empty. Avoid generic praise. Each visit slot has an explicit place_name: its name and description MUST refer to that exact venue. Never move or substitute places between slots. In a full-day park, morning and afternoon are different parts of the same visit separated by lunch, not overlapping events. For a full-day park, budget admission ONLY in morning_1; afternoon_1 has amount=0 with assumption that the same admission is already counted in morning_1. Respect all supplied dietary restrictions, allergies and confirmed bookings. Never guarantee allergen safety; ask for direct confirmation. Cafe is not a meal replacement. Breakfast/lunch/dinner each need an actual local dish and a nearby venue or named dining area. For Japan trips with local-food preferences, propose Japanese dishes (for example onigiri, tamago sando, miso soup, udon, okonomiyaki), not Vietnamese pho or com tam unless explicitly requested. Use price scope=person for meals/tickets. local_transport price is an allowance for ALL local rides that day, excluding airport transfers; return costs 0 with assumption that the day's local allowance already covers it. Check-in/out cost 0 because room costs are in hotels, not charged again. Return means back to lodging, except last day it means the final departure point. Do not invent a flight departure time. If arrival/departure is unknown, explicitly describe the first/last day as conditional, not a confirmed travel schedule.\nReturn JSON {"activities":{"breakfast":{"name":"specific meal","description":"3 useful sentences","reason":"one short reason","alternative":"nearby fallback or empty","travel_minutes":null,"price":{"amount":number,"currency":"${input.currency}","scope":"person|group","status":"estimated","basis":"planning_estimate","assumption":"specific allowance assumption, not a quote"}},"other_slot_id":{"name":"use the exact place_name when provided","description":"3 useful sentences","reason":"one short reason","alternative":"","travel_minutes":null,"price":{"amount":number,"currency":"${input.currency}","scope":"person","status":"estimated","basis":"planning_estimate","assumption":"what this allowance covers"}}}}. Return EVERY required slot as an object key.`;
     let response = await generate(
       prompt,
       6500,

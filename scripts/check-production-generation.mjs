@@ -150,6 +150,8 @@ export function validateCanaryPlan(plan, request) {
   );
   const stops = [];
   const visited = new Set();
+  let sightseeingVisits = 0;
+  let repeatedVisits = 0;
   for (const [index, day] of plan.days.entries()) {
     assert.equal(day.day_number, index + 1, "Wrong day numbering");
     assert.match(day.date ?? "", /^\d{4}-\d{2}-\d{2}$/);
@@ -236,8 +238,9 @@ export function validateCanaryPlan(plan, request) {
           assert.equal(item.amount, null, "Unknown activity price was counted");
       }
       if (activity.kind === "visit") {
+        sightseeingVisits++;
         const venue = `${key(day.city)}:${key(activity.name)}`;
-        assert.ok(!visited.has(venue), "Repeated sightseeing venue");
+        if (visited.has(venue)) repeatedVisits++;
         visited.add(venue);
       }
     }
@@ -259,6 +262,18 @@ export function validateCanaryPlan(plan, request) {
         "Full day is missing meals",
       );
     }
+  }
+  if (repeatedVisits) {
+    assert.ok(
+      request.cities.length === 1
+        ? request.num_days >= 10
+        : request.num_days > 30,
+      "Sightseeing repeated before the trip-length threshold",
+    );
+    assert.ok(
+      repeatedVisits <= Math.floor(sightseeingVisits * 0.3),
+      "Repeated sightseeing exceeds 30% of all sightseeing visits",
+    );
   }
   assert.deepEqual(stops, request.cities, "Wrong destination order");
   const legs = plan.transport_summary ?? [];
@@ -365,7 +380,11 @@ export async function runProductionCanary({
   const session = await canarySession(base, { request });
   const cases = testCases ?? (await planningCanaryCases());
   const selectedCases = cases.filter((test) =>
-    mode === "compare" ? test.compare !== false : test.promoted === true,
+    mode === "compare"
+      ? test.compare !== false
+      : mode === "candidate"
+        ? test.candidate === true
+        : test.promoted === true,
   );
   assert.ok(selectedCases.length > 0, "No production canary cases configured");
   const reports = [];
@@ -432,8 +451,8 @@ export async function runProductionCanary({
               );
             }
             assert.ok(
-              Date.now() - started < 30 * 60_000,
-              "Job exceeded 30-minute deadline",
+              Date.now() - started < (test.request.num_days > 30 ? 60 : 30) * 60_000,
+              "Job exceeded its generation deadline",
             );
             await sleep(5_000);
           } while (true);
@@ -461,7 +480,10 @@ export async function runProductionCanary({
             );
           if (pipeline === 2) {
             const usage = job.ai_usage ?? [];
-            assert.ok(usage.length <= 21, "Unexpected V2 provider dispatches");
+            assert.ok(
+              usage.length <= Math.max(21, 2 * test.request.num_days + 10),
+              "Unexpected V2 provider dispatches",
+            );
             if (job.status === "complete")
               assert.ok(
                 hasModelComposedDetail(usage),

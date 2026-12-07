@@ -8,7 +8,11 @@ import type {
   Itinerary,
   AiTokenUsage,
 } from "@travel/types";
-import type { AIProvider, PreFetchedCityData } from "../provider.js";
+import type {
+  AIExecutionOptions,
+  AIProvider,
+  PreFetchedCityData,
+} from "../provider.js";
 import {
   buildOverviewPrompt,
   buildDetailPrompt,
@@ -47,13 +51,17 @@ export class ClaudeProvider implements AIProvider {
     systemPrompt: string,
     userPrompt: string,
     operation?: AiTokenUsage["operation"],
+    signal?: AbortSignal,
   ): Promise<string> {
-    const response = await this.client.messages.create({
-      model: this.model,
-      max_tokens: 8192,
-      system: systemPrompt,
-      messages: [{ role: "user", content: userPrompt }],
-    });
+    const response = await this.client.messages.create(
+      {
+        model: this.model,
+        max_tokens: 8192,
+        system: systemPrompt,
+        messages: [{ role: "user", content: userPrompt }],
+      },
+      { signal },
+    );
     if (operation) {
       const input = response.usage.input_tokens;
       const output = response.usage.output_tokens;
@@ -76,11 +84,13 @@ export class ClaudeProvider implements AIProvider {
   async generateOverview(
     input: ItineraryInput,
     cityData: PreFetchedCityData[],
+    options?: AIExecutionOptions,
   ): Promise<ItineraryOverview> {
     const text = await this.callModel(
       SYSTEM_PROMPT(input.locale),
       buildOverviewPrompt(input, cityData),
       "overview",
+      options?.signal,
     );
     // Claude may wrap JSON in markdown — strip it
     const json = text.replace(/^```json\n?/, "").replace(/\n?```$/, "");
@@ -91,11 +101,13 @@ export class ClaudeProvider implements AIProvider {
     input: ItineraryInput,
     overview: ItineraryOverview,
     cityData: PreFetchedCityData[],
+    options?: AIExecutionOptions,
   ): Promise<Itinerary> {
     const text = await this.callModel(
       SYSTEM_PROMPT(input.locale),
       buildDetailPrompt(input, overview, cityData),
       "detail",
+      options?.signal,
     );
     const json = text.replace(/^```json\n?/, "").replace(/\n?```$/, "");
     return JSON.parse(json) as Itinerary;

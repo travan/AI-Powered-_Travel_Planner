@@ -39,14 +39,12 @@ describe("Cloudflare AI provider", () => {
   it.each([401, 403])(
     "classifies Cloudflare REST authorization status %s without calling it an unknown inference",
     async (status) => {
-      const run = vi
-        .fn()
-        .mockRejectedValue(
-          Object.assign(new Error("Authentication error"), {
-            status,
-            code: 10000,
-          }),
-        );
+      const run = vi.fn().mockRejectedValue(
+        Object.assign(new Error("Authentication error"), {
+          status,
+          code: 10000,
+        }),
+      );
       const provider = new CloudflareAIProvider({ run });
       await expect(
         provider.supplementRaw("test", "en", { type: "object" }),
@@ -189,6 +187,54 @@ describe("cloud daily planning", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+  it("replays paid outline and day calls after a pre-dispatch interruption", async () => {
+    const run = binding();
+    const provider = new CloudflareAIProvider({ run });
+    const received = new Map<
+      string,
+      { fingerprint: string; response: unknown }
+    >();
+    let interrupt = true;
+    const runCall = async <T>(
+      key: string,
+      fingerprint: string,
+      work: (signal: AbortSignal) => Promise<T>,
+    ): Promise<T> => {
+      const saved = received.get(key);
+      if (saved) {
+        expect(fingerprint).toBe(saved.fingerprint);
+        return saved.response as T;
+      }
+      if (key === "003" && interrupt) {
+        interrupt = false;
+        throw new Error("worker interrupted before dispatch");
+      }
+      const response = await work(new AbortController().signal);
+      received.set(key, { fingerprint, response });
+      return response;
+    };
+    await expect(
+      provider.generateDetail(input, overview, [], { runCall }),
+    ).rejects.toThrow("worker interrupted before dispatch");
+    expect(run).toHaveBeenCalledTimes(2);
+    const replayProvider = new CloudflareAIProvider({ run });
+    const replayed = await replayProvider.generateDetail(input, overview, [], {
+      runCall,
+    });
+    expect(replayed.days).toHaveLength(7);
+    expect(run).toHaveBeenCalledTimes(8);
+    expect(replayProvider.getUsage()).toHaveLength(8);
+    expect([...received.keys()]).toEqual([
+      "001",
+      "002",
+      "003",
+      "004",
+      "005",
+      "006",
+      "007",
+      "008",
+    ]);
   });
   it("keeps the departure city explicit and accepts additions to a sparse catalog", async () => {
     const run = binding();

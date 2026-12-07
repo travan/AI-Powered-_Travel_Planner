@@ -61,6 +61,14 @@ const isCityLocation = (r: Location) =>
 export class PlaceLookupService {
   constructor(@Inject(SQL_CLIENT) private readonly sql: SqlClient) {}
 
+  async alternativesChecked(citySlug: string): Promise<boolean> {
+    const result = await this.sql.query(
+      "select 1 from travel_external_cache where cache_key=$1 and expires_at>now()",
+      [`overpass:places:${citySlug}`],
+    );
+    return result.rows.length > 0;
+  }
+
   /** Refresh a sparse city catalog from named OSM objects, with source provenance. */
   async enrichPlaces(city: City): Promise<boolean> {
     if (

@@ -8,7 +8,11 @@ import type {
   Itinerary,
   AiTokenUsage,
 } from "@travel/types";
-import type { AIProvider, PreFetchedCityData } from "../provider.js";
+import type {
+  AIExecutionOptions,
+  AIProvider,
+  PreFetchedCityData,
+} from "../provider.js";
 import {
   buildOverviewPrompt,
   buildDetailPrompt,
@@ -47,6 +51,7 @@ export class GeminiProvider implements AIProvider {
     systemPrompt: string,
     userPrompt: string,
     operation?: AiTokenUsage["operation"],
+    signal?: AbortSignal,
   ): Promise<string> {
     const genModel = this.client.getGenerativeModel({
       model: this.model,
@@ -54,7 +59,7 @@ export class GeminiProvider implements AIProvider {
       generationConfig: { responseMimeType: "application/json" },
     });
 
-    const result = await genModel.generateContent(userPrompt);
+    const result = await genModel.generateContent(userPrompt, { signal });
     if (operation) {
       const input = result.response.usageMetadata?.promptTokenCount ?? null;
       const output =
@@ -78,11 +83,13 @@ export class GeminiProvider implements AIProvider {
   async generateOverview(
     input: ItineraryInput,
     cityData: PreFetchedCityData[],
+    options?: AIExecutionOptions,
   ): Promise<ItineraryOverview> {
     const text = await this.callModel(
       SYSTEM_PROMPT(input.locale),
       buildOverviewPrompt(input, cityData),
       "overview",
+      options?.signal,
     );
     return JSON.parse(text) as ItineraryOverview;
   }
@@ -91,11 +98,13 @@ export class GeminiProvider implements AIProvider {
     input: ItineraryInput,
     overview: ItineraryOverview,
     cityData: PreFetchedCityData[],
+    options?: AIExecutionOptions,
   ): Promise<Itinerary> {
     const text = await this.callModel(
       SYSTEM_PROMPT(input.locale),
       buildDetailPrompt(input, overview, cityData),
       "detail",
+      options?.signal,
     );
     return JSON.parse(text) as Itinerary;
   }

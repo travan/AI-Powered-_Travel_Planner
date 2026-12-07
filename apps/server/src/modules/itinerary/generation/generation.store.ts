@@ -12,10 +12,20 @@ import {
   type SqlClient,
 } from "../../../database/database.tokens.js";
 import type { GenerateItineraryDto } from "../dto/itinerary.dto.js";
-import { generationKey } from "./generation-input.js";
+import { generationInput, generationKey } from "./generation-input.js";
 import { generationError } from "./generation-error.js";
 import { acquireAiPermit } from "./ai-permit.js";
 import { PlanningGenerationError } from "@travel/ai";
+
+export type GenerationStage = string;
+export type StageExecution = {
+  generationId: string;
+  jobId: string;
+  claimToken: string;
+  stage: GenerationStage;
+  requestFingerprint: string;
+  work: (signal: AbortSignal) => Promise<unknown>;
+};
 
 @Injectable()
 export class GenerationStore {
@@ -25,6 +35,7 @@ export class GenerationStore {
   ) {}
 
   async admit(user: string, dto: GenerateItineraryDto, key?: string) {
+    const deadlineMinutes = (generationInput(dto).num_days ?? 1) > 30 ? 60 : 30;
     const client = await this.pool.connect();
     const hash =
       generationKey(dto) + (dto.force_refresh ? `:${key ?? randomUUID()}` : "");
@@ -77,14 +88,14 @@ export class GenerationStore {
           values($4,$1,$5) returning id
         ), admitted as (
           insert into itinerary_jobs(user_id,kind,payload,idempotency_key,pipeline_version,generation_id,request_hash,deadline_at)
-          select $1,'generate',$2,$3,2,generation.id,$5,now()+interval '30 minutes' from generation
+          select $1,'generate',$2,$3,2,generation.id,$5,now()+($6::int * interval '1 minute') from generation
           returning id
         ), submission as (
           insert into planning_submission_keys(user_id,key,job_id,payload)
           select $1,$3,admitted.id,$2 from admitted where $3::text is not null
           returning job_id
         ) select id::text from admitted`,
-        [user, { dto }, key ?? null, generation, hash],
+        [user, { dto }, key ?? null, generation, hash, deadlineMinutes],
       );
       await client.query("commit");
       return inserted.rows[0]!.id;
@@ -283,5 +294,135 @@ export class GenerationStore {
       "update planning_generation_ai set usage=$2 where generation_id=$1",
       [generation, JSON.stringify(usage)],
     );
+  }
+
+  /** A received stage is replayable; an interrupted dispatch is never sent twice. */
+  async runStage<T>(
+    input: Omit<StageExecution, "work"> & {
+      work: (signal: AbortSignal) => Promise<T>;
+    },
+  ): Promise<T> {
+    if (
+      !/^(overview|detail|repair|(?:detail|repair)\/[0-9]{3})$/.test(
+        input.stage,
+      )
+    )
+      throw new Error("Invalid generation stage");
+    const claim = await this.sql.query<{ deadline_at: string }>(
+      `update itinerary_jobs set locked_until=least(deadline_at,now()+interval '20 minutes')
+       where id=$1 and generation_id=$2 and claim_token=$3 and status='processing'
+         and deadline_at>now() returning deadline_at::text`,
+      [input.jobId, input.generationId, input.claimToken],
+    );
+    if (!claim.rows[0]) generationError("GENERATION_DEADLINE_EXCEEDED");
+
+    const read = () =>
+      this.sql.query<{
+        state: string;
+        fingerprint: string;
+        response: T | null;
+        error_code: string | null;
+      }>(
+        `select state,fingerprint,response,error_code from planning_generation_ai_stages
+         where generation_id=$1 and stage=$2`,
+        [input.generationId, input.stage],
+      );
+    const replay = (row: Awaited<ReturnType<typeof read>>["rows"][number]) => {
+      if (row.fingerprint !== input.requestFingerprint)
+        generationError("AI_RESULT_UNKNOWN");
+      if (row.state === "received") return row.response as T;
+      if (row.error_code === "AI_QUOTA_EXHAUSTED")
+        throw new PlanningGenerationError("AI_QUOTA_EXHAUSTED");
+      generationError("AI_RESULT_UNKNOWN");
+    };
+    const existing = (await read()).rows[0];
+    if (existing) return replay(existing);
+
+    // Capacity failure happens before the dispatch ticket is consumed.
+    const release = await acquireAiPermit(this.sql);
+    const reserved = await this.sql
+      .query<{ stage: string }>(
+        `insert into planning_generation_ai_stages(generation_id,stage,fingerprint,state)
+         select $1,$2,$3,'calling' from itinerary_jobs
+         where id=$4 and generation_id=$1 and claim_token=$5 and status='processing'
+           and deadline_at>now()
+         on conflict do nothing returning stage`,
+        [
+          input.generationId,
+          input.stage,
+          input.requestFingerprint,
+          input.jobId,
+          input.claimToken,
+        ],
+      )
+      .catch(async (error: unknown) => {
+        await release().catch(() => {});
+        throw error;
+      });
+    if (!reserved.rows.length) {
+      await release();
+      const concurrent = (await read()).rows[0];
+      if (concurrent) return replay(concurrent);
+      generationError("GENERATION_DEADLINE_EXCEEDED");
+    }
+
+    const controller = new AbortController();
+    const deadline = Date.parse(claim.rows[0].deadline_at);
+    // A whole long-trip detail stage may make several model calls.
+    const remaining = Math.min(15 * 60_000, deadline - Date.now());
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let dispatched = false;
+    try {
+      if (!Number.isFinite(remaining) || remaining <= 0)
+        generationError("GENERATION_DEADLINE_EXCEEDED");
+      const pending = Promise.resolve()
+        .then(() => input.work(controller.signal))
+        .finally(() => release().catch(() => {}));
+      dispatched = true;
+      const value = await Promise.race([
+        pending,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            reject(new HttpException({ code: "AI_RESULT_UNKNOWN" }, 422));
+          }, remaining);
+          timer.unref?.();
+        }),
+      ]);
+      await this.sql.query(
+        `update planning_generation_ai_stages
+         set state='received',response=$3,completed_at=now()
+         where generation_id=$1 and stage=$2 and state='calling'`,
+        [input.generationId, input.stage, value],
+      );
+      return value;
+    } catch (error) {
+      controller.abort();
+      if (!dispatched) await release().catch(() => {});
+      const body =
+        error instanceof HttpException ? error.getResponse() : undefined;
+      const code =
+        (typeof body === "object" && body && "code" in body
+          ? String(body.code)
+          : undefined) ?? (error as { code?: string }).code;
+      const known = code === "AI_QUOTA_EXHAUSTED";
+      await this.sql
+        .query(
+          `update planning_generation_ai_stages
+           set state=$3,error_code=$4,completed_at=now()
+           where generation_id=$1 and stage=$2 and state='calling'`,
+          [
+            input.generationId,
+            input.stage,
+            known ? "failed" : "unknown",
+            known ? code : "AI_RESULT_UNKNOWN",
+          ],
+        )
+        .catch(() => {});
+      if (!known) generationError("AI_RESULT_UNKNOWN");
+      throw error;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 }

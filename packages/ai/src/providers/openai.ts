@@ -8,7 +8,11 @@ import type {
   Itinerary,
   AiTokenUsage,
 } from "@travel/types";
-import type { AIProvider, PreFetchedCityData } from "../provider.js";
+import type {
+  AIExecutionOptions,
+  AIProvider,
+  PreFetchedCityData,
+} from "../provider.js";
 import {
   buildOverviewPrompt,
   buildDetailPrompt,
@@ -76,6 +80,7 @@ export class OpenAIProvider implements AIProvider {
   async generateOverview(
     input: ItineraryInput,
     cityData: PreFetchedCityData[],
+    options?: AIExecutionOptions,
   ): Promise<ItineraryOverview> {
     const request: ChatCompletionRequest = {
       model: this.model,
@@ -89,7 +94,9 @@ export class OpenAIProvider implements AIProvider {
         { role: "user", content: buildOverviewPrompt(input, cityData) },
       ],
     };
-    const response = await this.client.chat.completions.create(request);
+    const response = await this.client.chat.completions.create(request, {
+      signal: options?.signal,
+    });
     this.recordUsage(response, "overview");
 
     const content = response.choices[0]?.message.content;
@@ -101,6 +108,7 @@ export class OpenAIProvider implements AIProvider {
     input: ItineraryInput,
     overview: ItineraryOverview,
     cityData: PreFetchedCityData[],
+    options?: AIExecutionOptions,
   ): Promise<Itinerary> {
     const request: ChatCompletionRequest = {
       model: this.model,
@@ -114,7 +122,9 @@ export class OpenAIProvider implements AIProvider {
         { role: "user", content: buildDetailPrompt(input, overview, cityData) },
       ],
     };
-    const response = await this.client.chat.completions.create(request);
+    const response = await this.client.chat.completions.create(request, {
+      signal: options?.signal,
+    });
     this.recordUsage(response, "detail");
 
     const content = response.choices[0]?.message.content;

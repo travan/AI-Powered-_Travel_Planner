@@ -29,6 +29,15 @@ export async function planningCanaryCases() {
     request.planning.dining_preferences.independent_only = false;
     return request;
   };
+  const longSingle = route(["ha-giang"], 10);
+  const longMultiple = route(["hue", "da-nang"], 31);
+  for (const request of [longSingle, longMultiple]) {
+    delete request.flexible_month;
+    request.start_date = "2027-01-10";
+    request.end_date = new Date(
+      Date.parse("2027-01-10T00:00:00Z") + (request.num_days - 1) * 86_400_000,
+    ).toISOString().slice(0, 10);
+  }
   return [
     { id: "original-my-sg", request: original, allowConstraintFailure: true },
     { id: "wide-my-sg", request: wide, allowConstraintFailure: false },
@@ -37,5 +46,7 @@ export async function planningCanaryCases() {
     { id: "three-central-cities", request: route(["hue", "da-nang", "hoi-an"], 9), allowConstraintFailure: false, compare: false },
     { id: "four-vietnamese-cities", request: route(["hue", "da-nang", "hoi-an", "nha-trang"], 12), allowConstraintFailure: false, compare: false },
     { id: "china-russia", request: route(["country-cn", "country-ru"], 14), allowConstraintFailure: false, compare: false },
+    { id: "ten-day-single", request: longSingle, allowConstraintFailure: false, compare: false, candidate: true },
+    { id: "thirty-one-day-multiple", request: longMultiple, allowConstraintFailure: false, compare: false, candidate: true },
   ];
 }

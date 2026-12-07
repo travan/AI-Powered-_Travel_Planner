@@ -26,6 +26,16 @@ export interface PreFetchedCityData {
   ticket_options: Record<string, unknown[]>;
 }
 
+export interface AIExecutionOptions {
+  signal?: AbortSignal;
+  /** Persist and replay an individual paid model call within a composed detail. */
+  runCall?<T>(
+    key: string,
+    requestFingerprint: string,
+    work: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T>;
+}
+
 export interface AIProvider {
   translateTexts?(
     texts: Record<string, string>,
@@ -39,6 +49,7 @@ export interface AIProvider {
   generateOverview(
     input: ItineraryInput,
     cityData: PreFetchedCityData[],
+    options?: AIExecutionOptions,
   ): Promise<ItineraryOverview>;
 
   /**
@@ -49,6 +60,7 @@ export interface AIProvider {
     input: ItineraryInput,
     overview: ItineraryOverview,
     cityData: PreFetchedCityData[],
+    options?: AIExecutionOptions,
   ): Promise<Itinerary>;
 
   /**

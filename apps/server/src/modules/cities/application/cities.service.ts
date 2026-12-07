@@ -1,10 +1,12 @@
 import * as travelTypes from "@travel/types";
 import { PlaceLookupService } from "./place-lookup.service.js";
+import { EventIngestionService } from "./event-ingestion.service.js";
 import {
   BadRequestException,
   HttpException,
   Inject,
   Injectable,
+  Optional,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import {
@@ -26,6 +28,9 @@ export class CitiesService {
   constructor(
     @Inject(CITY_REPOSITORY) private readonly cities: CityRepository,
     @Inject(PlaceLookupService) private readonly lookup?: PlaceLookupService,
+    @Optional()
+    @Inject(EventIngestionService)
+    private readonly events?: EventIngestionService,
   ) {}
 
   search(query: string): Promise<City[]> {
@@ -125,10 +130,35 @@ export class CitiesService {
       end_date?: string;
       locale?: string;
       catalogLimit?: number;
+      enrichPlaces?: boolean;
     } = {},
   ): Promise<CityPlanningData | null> {
-    const city = await this.findForPlanning(value, options.catalogLimit);
-    if (!city || !this.lookup) return city;
+    let city = await this.cities.findForPlanning(value, options.catalogLimit, {
+      start_date: options.start_date,
+      end_date: options.end_date,
+    });
+    if (!city) return city;
+    if (this.events) {
+      try {
+        const updated = await this.events.refresh(
+          city,
+          options.start_date,
+          options.end_date,
+        );
+        if (updated)
+          city =
+            (await this.cities.findForPlanning(value, options.catalogLimit, {
+              start_date: options.start_date,
+              end_date: options.end_date,
+            })) ?? city;
+      } catch (error) {
+        console.warn("CITY_EVENT_ENRICHMENT_UNAVAILABLE", {
+          city: city.slug,
+          reason: error instanceof Error ? error.name : "unknown",
+        });
+      }
+    }
+    if (options.enrichPlaces === false || !this.lookup) return city;
     const fresh = city.places.filter(
       (place) =>
         place.source !== "ai_generated" &&
@@ -144,9 +174,16 @@ export class CitiesService {
     if (fresh.length >= 8 && sights >= 2 && dining >= 2) return city;
     try {
       const updated = await this.lookup.enrichPlaces(city);
-      return updated
-        ? await this.findForPlanning(city.slug, options.catalogLimit)
+      const latest = updated
+        ? await this.cities.findForPlanning(city.slug, options.catalogLimit, {
+            start_date: options.start_date,
+            end_date: options.end_date,
+          })
         : city;
+      return {
+        ...(latest ?? city),
+        source_alternatives_checked: await this.lookup.alternativesChecked(city.slug),
+      };
     } catch (error) {
       console.warn("CITY_PLACE_ENRICHMENT_UNAVAILABLE", {
         city: city.slug,

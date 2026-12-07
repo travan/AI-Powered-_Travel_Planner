@@ -114,6 +114,33 @@ describe("transport data quality", () => {
 });
 
 describe("readable activity details", () => {
+  it("shows community event provenance and OpenStreetMap attribution", () => {
+    const activity = {
+      name: "Festival",
+      kind: "visit",
+      description: "A sourced event.",
+      currency: "VND",
+      maps_link: "",
+      evidence: {
+        source: "catalog",
+        source_id: "event:11111111-1111-1111-1111-111111111111",
+        url: "https://www.wikidata.org/wiki/Q12345",
+      },
+    } as Activity;
+    const eventMarkup = renderToStaticMarkup(
+      createElement(ActivityCard, { activity, index: 0 }),
+    );
+    expect(eventMarkup).toContain("Wikidata event");
+    activity.evidence = {
+      source: "catalog",
+      url: "https://www.openstreetmap.org/node/123",
+    };
+    const placeMarkup = renderToStaticMarkup(
+      createElement(ActivityCard, { activity, index: 0 }),
+    );
+    expect(placeMarkup).toContain("© OpenStreetMap contributors");
+    expect(placeMarkup).toContain("https://www.openstreetmap.org/copyright");
+  });
   it("shows the useful description outside collapsed details and omits unknown cost", () => {
     const activity = {
       name: "Dotonbori",

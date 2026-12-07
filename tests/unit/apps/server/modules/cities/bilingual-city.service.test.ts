@@ -27,13 +27,28 @@ describe("automatic bilingual city identity", () => {
         .mockResolvedValueOnce(sparse)
         .mockResolvedValueOnce(enriched),
     };
-    const lookup = { enrichPlaces: vi.fn().mockResolvedValue(true) };
+    const lookup = {
+      enrichPlaces: vi.fn().mockResolvedValue(true),
+      alternativesChecked: vi.fn().mockResolvedValue(true),
+    };
     const result = await new CitiesService(
       repository as any,
       lookup as any,
     ).findForPlanningEnriched(city.slug);
     expect(lookup.enrichPlaces).toHaveBeenCalledWith(sparse);
     expect(result?.places[0]?.name).toBe("Named Viewpoint");
+    expect(result?.source_alternatives_checked).toBe(true);
+  });
+  it("records a completed empty public-place search as checked", async () => {
+    const sparse = { ...city, places: [], activities: [] };
+    const repository = { findForPlanning: vi.fn().mockResolvedValue(sparse) };
+    const lookup = {
+      enrichPlaces: vi.fn().mockResolvedValue(false),
+      alternativesChecked: vi.fn().mockResolvedValue(true),
+    };
+    const result = await new CitiesService(repository as any, lookup as any)
+      .findForPlanningEnriched(city.slug);
+    expect(result?.source_alternatives_checked).toBe(true);
   });
   it("folds Vietnamese accents, đ, spaces and hyphens without changing identity", () => {
     expect(normalizeCityInput("ĐÀ NẴNG")).toBe(normalizeCityInput("da-nang"));

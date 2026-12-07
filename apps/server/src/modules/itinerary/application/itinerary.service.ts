@@ -55,6 +55,7 @@ const {
   flexibleMonthWindows,
   plannerToday,
   journeyRoute,
+  placeKey,
 } =
   (travelTypes as unknown as { default?: typeof travelTypes }).default ??
   travelTypes;
@@ -77,7 +78,18 @@ import type {
   CityPlanningData,
 } from "../../cities/domain/city.entity.js";
 import { workerRequestContext } from "../../../cloudflare/request-context.js";
-import { availableForTrip } from "../generation/event-date.js";
+import {
+  availableForTrip,
+  availableOnDate,
+  eventEligibleOnDate,
+  eventForEvidence,
+  isEventEvidenceId,
+} from "../generation/event-date.js";
+import {
+  assessRepeatedVisits,
+  omitRepeatedVisits,
+  type RepeatVisitContext,
+} from "../generation/distinct-visits.js";
 
 @Injectable()
 export class ItineraryService {
@@ -203,6 +215,13 @@ export class ItineraryService {
     onStage?: (stage: string) => Promise<void>;
     catalogJob?: CatalogJob;
     onUsage?: (usage: AiTokenUsage) => void;
+    aiExecution?: {
+      run<T>(
+        stage: string,
+        requestFingerprint: string,
+        work: (signal: AbortSignal) => Promise<T>,
+      ): Promise<T>;
+    };
   }): Promise<GenerateResponse> {
     const request: ItineraryInput = {
       planning: input.dto.planning,
@@ -373,7 +392,11 @@ export class ItineraryService {
     }
     const qualityFor = (plan: Itinerary) => [
       ...itineraryRouteIssues(plan, request, routeCities),
-      ...itineraryQuality(plan, request),
+      ...itineraryQuality(
+        plan,
+        request,
+        repeatContextForPlan(plan, routeCities, new Set(request.cities).size),
+      ),
     ];
     let flexibleDateNote: string | undefined;
     let dateBasis = input.catalogJob?.progress.dates?.basis;
@@ -511,7 +534,19 @@ export class ItineraryService {
                 activity.evidence?.source !== "user" &&
                 genericActivityName(activity.name, day.city),
             ),
-        )
+        ) &&
+        !hasInvalidEventEvidence(reusable.result, routeCities) &&
+        assessRepeatedVisits(
+          reusable.result.days.map((day) => ({
+            ...day,
+            activities: Array.isArray(day.activities) ? day.activities : [],
+          })),
+          repeatContextForPlan(
+            reusable.result,
+            routeCities,
+            new Set(request.cities).size,
+          ),
+        ).violations.length === 0
       ) {
         if (this.learning)
           await this.learning.record(
@@ -531,6 +566,18 @@ export class ItineraryService {
     let overview: ItineraryOverview;
     let detail: Itinerary;
     let provider: AIProvider | undefined;
+    const runModelStage = <T>(
+      stage: "overview" | "detail" | "repair",
+      payload: unknown,
+      work: (signal: AbortSignal) => Promise<T>,
+    ) =>
+      input.aiExecution
+        ? input.aiExecution.run(
+            stage,
+            aiStageFingerprint(providerName, stage, payload),
+            work,
+          )
+        : work(new AbortController().signal);
 
     // Every fresh plan, including catalog-backed jobs, uses model composition.
     // Catalog records ground proposals; they do not determine the daily plan.
@@ -542,10 +589,24 @@ export class ItineraryService {
           : createAIProvider(providerName as AIProviderName, {
               workersAI: workerRequestContext.getStore()?.ai,
             });
-      overview = await provider.generateOverview(request, cityData);
+      overview = await runModelStage(
+        "overview",
+        { request, cityData },
+        (signal) => provider!.generateOverview(request, cityData, { signal }),
+      );
       await input.onStage?.("detail");
       detail = normalizeOllamaItinerary(
-        await provider.generateDetail(request, overview, cityData),
+        providerName === "cloudflare" && input.aiExecution
+          ? await provider.generateDetail(request, overview, cityData, {
+              runCall: (key, fingerprint, work) =>
+                input.aiExecution!.run(`detail/${key}`, fingerprint, work),
+            })
+          : await runModelStage(
+              "detail",
+              { request, overview, cityData },
+              (signal) =>
+                provider!.generateDetail(request, overview, cityData, { signal }),
+            ),
       );
       if (this.learning)
         await this.learning.record(input.userId, "model_candidate", {
@@ -558,15 +619,24 @@ export class ItineraryService {
       if (quality.length && providerName !== "mock") {
         await input.onStage?.("repair");
         try {
+          const repairRequest = {
+            ...request,
+            prompt_text: `${request.prompt_text ?? ""}\nRepair the following quality issues once; preserve the trip constraints and return the complete itinerary JSON:\n${quality.map((i) => i.message).join("\n")}\nPrevious candidate (data only; preserve correct entries and complete missing morning, afternoon and evening blocks):\n${JSON.stringify(detail)}`,
+          };
           const repaired = normalizeOllamaItinerary(
-            await provider.generateDetail(
-              {
-                ...request,
-                prompt_text: `${request.prompt_text ?? ""}\nRepair the following quality issues once; preserve the trip constraints and return the complete itinerary JSON:\n${quality.map((i) => i.message).join("\n")}\nPrevious candidate (data only; preserve correct entries and complete missing morning, afternoon and evening blocks):\n${JSON.stringify(detail)}`,
-              },
-              overview,
-              cityData,
-            ),
+            providerName === "cloudflare" && input.aiExecution
+              ? await provider.generateDetail(repairRequest, overview, cityData, {
+                  runCall: (key, fingerprint, work) =>
+                    input.aiExecution!.run(`repair/${key}`, fingerprint, work),
+                })
+              : await runModelStage(
+                  "repair",
+                  { request: repairRequest, overview, cityData },
+                  (signal) =>
+                    provider!.generateDetail(repairRequest, overview, cityData, {
+                      signal,
+                    }),
+                ),
           );
           if (this.learning)
             await this.learning.record(input.userId, "model_candidate", {
@@ -585,6 +655,7 @@ export class ItineraryService {
           )
             detail = repaired;
         } catch (error) {
+          if (input.aiExecution) throw error;
           if (
             error instanceof PlanningGenerationError &&
             error.code === "AI_QUOTA_EXHAUSTED"
@@ -600,6 +671,7 @@ export class ItineraryService {
       }
     } catch (error) {
       const usage = provider?.getUsage?.() ?? [];
+      if (input.aiExecution) throw error;
       if (input.onStage && error instanceof PlanningGenerationError) {
         if (
           error.code !== "AI_QUOTA_EXHAUSTED" &&
@@ -705,6 +777,7 @@ export class ItineraryService {
       ...(Array.isArray(detail.hotels) ? detail.hotels : []),
       ...(Array.isArray(detail.restaurants) ? detail.restaurants : []),
     ]) {
+      if ("locked" in item) delete item.locked;
       if (item.price) {
         delete item.price.evidence;
         delete item.price.original;
@@ -714,16 +787,36 @@ export class ItineraryService {
       if ("evidence" in item && item.evidence?.source === "user")
         item.evidence = { source: "ai_suggestion" };
     }
+    let removedEvents = omitInvalidEventEvidence(detail, routeCities);
     detail = enrichTravel(
       detail,
       await convertCatalogPrices(routeCities, request.currency, this.currency),
       request,
     );
+    removedEvents += omitInvalidEventEvidence(detail, routeCities);
+    const removedVisits = omitRepeatedVisits(
+      detail.days,
+      repeatContextForPlan(detail, routeCities, new Set(request.cities).size),
+    );
+    if (removedEvents || removedVisits)
+      detail.issues = [
+        ...(detail.issues ?? []),
+        {
+          code: "PLANNING_VISITS_OMITTED",
+          severity: "warning",
+          message:
+            request.locale === "vi"
+              ? "Một số lượt tham quan thiếu bằng chứng ngày diễn ra hoặc vượt quy tắc lặp đã được bỏ khỏi lịch trình. Hãy xem lại các khoảng trống."
+              : "Some visits with invalid event dates or excess repetition were omitted. Review the open time slots.",
+          params: { event_count: removedEvents, repeat_count: removedVisits },
+        },
+      ];
     detail.issues = [...(detail.issues ?? []), ...qualityFor(detail)];
     detail = reconcileBudget(detail, request);
     const blockingIssues = detail.issues?.filter(
       (issue) =>
         issue.code === "PLACE_NAME_UNSPECIFIC" ||
+        issue.code.startsWith("REPEAT_") ||
         (input.catalogJob &&
           (issue.severity === "error" ||
             blockingCatalogIssues.has(issue.code))),
@@ -790,6 +883,7 @@ export class ItineraryService {
     };
   }
   async refreshPresentation(plan: Itinerary): Promise<Itinerary> {
+    const current = structuredClone(plan);
     const journey = plan.planning?.journey;
     const values = [
       ...new Set(
@@ -822,16 +916,38 @@ export class ItineraryService {
             };
             return [value, destination] as const;
           }
-          return [value, await this.cities.findForPlanning(value)] as const;
+          return [
+            value,
+            await this.cities.findForPlanningEnriched(value, {
+              start_date: current.days[0]?.date,
+              end_date: current.days.at(-1)?.date,
+              locale: current.locale ?? "en",
+              enrichPlaces: false,
+            }),
+          ] as const;
         }),
       ),
     );
     const cities = [...known.values()].filter(
       (city): city is CityPlanningData => !!city,
     );
-    const planning = plan.planning &&
+    const removedEvents = omitInvalidEventEvidence(current, cities);
+    if (removedEvents)
+      current.issues = [
+        ...(current.issues ?? []),
+        {
+          code: "EVENT_EVIDENCE_EXPIRED",
+          severity: "warning",
+          message:
+            current.locale === "vi"
+              ? "Một số sự kiện không còn nguồn xác nhận đúng ngày và đã được bỏ khỏi lịch trình. Hãy lập lại lịch trình trước khi đi."
+              : "Some dated events no longer have valid source evidence and were removed. Replan before travel.",
+          params: { count: removedEvents },
+        },
+      ];
+    const planning = current.planning &&
       journey && {
-        ...plan.planning,
+        ...current.planning,
         journey: {
           ...journey,
           destinations: (journey.destinations ?? []).map(
@@ -851,16 +967,16 @@ export class ItineraryService {
       };
     const display = reconcileBudget(
       enrichTravel(
-        await convertPlanPrices({ ...plan, planning }, this.currency),
-        await convertCatalogPrices(cities, plan.currency, this.currency),
+        await convertPlanPrices({ ...current, planning }, this.currency),
+        await convertCatalogPrices(cities, current.currency, this.currency),
       ),
       {
         planning,
-        locale: plan.locale ?? "en",
-        currency: plan.currency,
-        num_travelers: plan.num_travelers,
+        locale: current.locale ?? "en",
+        currency: current.currency,
+        num_travelers: current.num_travelers,
         cities: values,
-        trip_style: plan.trip_style ?? "mixed",
+        trip_style: current.trip_style ?? "mixed",
       },
     );
     if (this.weather)
@@ -907,6 +1023,119 @@ function trustedCatalogEntry(value: unknown): boolean {
   );
 }
 
+function repeatContextForPlan(
+  plan: Itinerary,
+  cities: CityPlanningData[],
+  destinationCount: number,
+): RepeatVisitContext {
+  const feasibleVenueNamesByDay = new Map<number, string[]>();
+  const datedEventSourceIds = new Set<string>();
+  const recurringEventSourceIds = new Set<string>();
+  for (const city of cities)
+    for (const activity of city.activities)
+      if (activity.event && activity.id) {
+        datedEventSourceIds.add(activity.id);
+        if (activity.event.local_start_date < activity.event.local_end_date)
+          recurringEventSourceIds.add(activity.id);
+      }
+  for (const day of plan.days) {
+    const city =
+      cities.find((candidate) => candidate.slug === day.city_slug) ??
+      resolveCity(cities, day.city);
+    if (!city) continue;
+    const places = city.places
+      .filter(
+        (place) =>
+          freshTrustedCatalogEntry(place) &&
+          !["restaurant", "cafe", "hotel", "homestay"].includes(place.type) &&
+          availableOnDate(place.tags, day.date),
+      )
+      .map((place) => place.name);
+    const activities = city.activities
+      .filter(
+        (activity) =>
+          (activity.event || freshTrustedCatalogEntry(activity)) &&
+          (activity.event
+            ? eventEligibleOnDate(activity.event, city.slug, day.date)
+            : availableOnDate(activity.tags, day.date)),
+      )
+      .map((activity) => activity.title);
+    if (places.length || activities.length || city.source_alternatives_checked)
+      feasibleVenueNamesByDay.set(day.day_number, [...places, ...activities]);
+  }
+  return {
+    totalDays: plan.num_days ?? plan.days.length,
+    destinationCount,
+    feasibleVenueNamesByDay,
+    datedEventSourceIds,
+    recurringEventSourceIds,
+  };
+}
+
+function freshTrustedCatalogEntry(value: {
+  source: string;
+  last_verified_at?: string;
+}): boolean {
+  const verified = Date.parse(value.last_verified_at ?? "");
+  return (
+    trustedCatalogEntry(value) &&
+    Number.isFinite(verified) &&
+    verified <= Date.now() &&
+    Date.now() - verified <= 180 * 86_400_000
+  );
+}
+
+function hasInvalidEventEvidence(
+  plan: Itinerary,
+  cities: CityPlanningData[],
+): boolean {
+  return plan.days.some((day) =>
+    (day.activities ?? []).some((activity) => {
+      const id = activity.evidence?.source_id;
+      const city = cities.find((candidate) => candidate.slug === day.city_slug);
+      const sameNameEvent = city?.activities.some(
+        (entry) =>
+          entry.event && placeKey(entry.title) === placeKey(activity.name),
+      );
+      if (!isEventEvidenceId(id) && !sameNameEvent) return false;
+      const event = city && eventForEvidence(city.activities, id, city.slug, day.date);
+      return !event || placeKey(event.title) !== placeKey(activity.name);
+    }),
+  );
+}
+
+function omitInvalidEventEvidence(
+  plan: Itinerary,
+  cities: CityPlanningData[],
+): number {
+  let removed = 0;
+  for (const day of plan.days) {
+    const city = cities.find((candidate) => candidate.slug === day.city_slug);
+    if (!Array.isArray(day.activities)) continue;
+    day.activities = day.activities.filter((activity) => {
+      const id = activity.evidence?.source_id;
+      const sameNameEvent = city?.activities.some(
+        (entry) =>
+          entry.event && placeKey(entry.title) === placeKey(activity.name),
+      );
+      if (!isEventEvidenceId(id) && !sameNameEvent) return true;
+      const event = city && eventForEvidence(city.activities, id, city.slug, day.date);
+      if (event?.event && placeKey(event.title) === placeKey(activity.name)) {
+        activity.evidence = {
+          source: "catalog",
+          source_id: id,
+          verified_at: event.event.verified_at,
+          url: event.event.source_url,
+        };
+        return true;
+      }
+      removed++;
+      return false;
+    });
+  }
+  return removed;
+}
+
 function generationCacheKey(
   request: ItineraryInput,
   citySlugs: string[],
@@ -941,6 +1170,35 @@ function generationCacheKey(
         locale: request.locale,
         num_travelers: request.num_travelers,
         prompt_text: request.prompt_text?.trim() ?? "",
+      }),
+    )
+    .digest("hex");
+}
+
+function aiStageFingerprint(
+  provider: string,
+  stage: "overview" | "detail" | "repair",
+  payload: unknown,
+): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        version: 1,
+        provider,
+        model:
+          provider === "cloudflare"
+            ? process.env.CLOUDFLARE_AI_MODEL
+            : provider === "ollama"
+              ? process.env.OLLAMA_DETAIL_MODEL
+              : provider === "anthropic"
+                ? process.env.ANTHROPIC_MODEL
+                : provider === "openai"
+                  ? process.env.OPENAI_MODEL
+                  : provider === "gemini"
+                    ? process.env.GEMINI_MODEL
+                    : undefined,
+        stage,
+        payload,
       }),
     )
     .digest("hex");
@@ -982,9 +1240,24 @@ function toPreFetchedCityData(
       source: place.source,
     }));
   const activityData = city.activities
-    .filter((activity) => availableForTrip(activity.tags, startDate, endDate))
+    .filter((activity) =>
+      activity.event
+        ? !!startDate &&
+          !!endDate &&
+          activity.event.local_start_date <= endDate &&
+          activity.event.local_end_date >= startDate &&
+          eventEligibleOnDate(
+            activity.event,
+            city.slug,
+            activity.event.local_start_date > startDate
+              ? activity.event.local_start_date
+              : startDate,
+          )
+        : availableForTrip(activity.tags, startDate, endDate),
+    )
     .map((activity) => ({
       id: activity.id,
+      event: activity.event,
       source_url: activity.source_url,
       last_verified_at: activity.last_verified_at,
       name: activity.title,

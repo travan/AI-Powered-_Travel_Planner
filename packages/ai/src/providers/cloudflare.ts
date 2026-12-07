@@ -5,6 +5,7 @@ import {
 } from "./planning-generation-error.js";
 import { generateDailyPlan } from "./daily-plan.js";
 import { normalizeItinerary } from "../normalize-itinerary.js";
+import { createHash } from "node:crypto";
 import * as travelTypes from "@travel/types";
 const { tripDayCount, countryDestinationReference } =
   (travelTypes as unknown as { default?: typeof travelTypes }).default ??
@@ -19,7 +20,11 @@ import type {
   ItineraryInput,
   ItineraryOverview,
 } from "@travel/types";
-import type { AIProvider, PreFetchedCityData } from "../provider.js";
+import type {
+  AIExecutionOptions,
+  AIProvider,
+  PreFetchedCityData,
+} from "../provider.js";
 import {
   buildDetailPrompt,
   buildNLPPrompt,
@@ -51,7 +56,11 @@ export class CloudflareAIProvider implements AIProvider {
     return [...this.usage];
   }
 
-  generateOverview(input: ItineraryInput, cities: PreFetchedCityData[]) {
+  generateOverview(
+    input: ItineraryInput,
+    cities: PreFetchedCityData[],
+    options?: AIExecutionOptions,
+  ) {
     // The daily planner generates its own outline. Structured requests already
     // specify the duration and route, so a separate model overview adds no input.
     const days = tripDayCount(input);
@@ -82,6 +91,10 @@ export class CloudflareAIProvider implements AIProvider {
       input.locale,
       "overview",
       2500,
+      undefined,
+      undefined,
+      false,
+      options?.signal,
     );
   }
 
@@ -89,27 +102,60 @@ export class CloudflareAIProvider implements AIProvider {
     input: ItineraryInput,
     overview: ItineraryOverview,
     cities: PreFetchedCityData[],
+    options?: AIExecutionOptions,
   ) {
+    let callNumber = 0;
+    const detailCall = async <T>(
+      prompt: string,
+      maxTokens: number,
+      schema?: Record<string, unknown>,
+      system?: string,
+    ) => {
+      const key = String(++callNumber).padStart(3, "0");
+      const fingerprint = createHash("sha256")
+        .update(
+          JSON.stringify({
+            model: this.model,
+            prompt,
+            maxTokens,
+            schema,
+            system,
+            locale: input.locale,
+          }),
+        )
+        .digest("hex");
+      const invoke = (signal?: AbortSignal) =>
+        this.generate<T>(
+          prompt,
+          input.locale,
+          "detail",
+          maxTokens,
+          system,
+          schema,
+          false,
+          signal,
+        );
+      if (!options?.runCall) return invoke(options?.signal);
+      const usageBefore = this.usage.length;
+      const saved = await options.runCall(key, fingerprint, async (signal) => {
+        const value = await invoke(signal);
+        return { value, usage: this.usage.slice(usageBefore) };
+      });
+      // A replayed model response also restores its usage for job accounting.
+      if (this.usage.length === usageBefore) this.usage.push(...saved.usage);
+      return saved.value;
+    };
     if (overview.total_days >= 3)
       return generateDailyPlan(
         input,
         overview,
         cities,
         (prompt, tokens, schema, system) =>
-          this.generate<Record<string, unknown>>(
-            prompt,
-            input.locale,
-            "detail",
-            tokens,
-            system,
-            schema,
-          ),
+          detailCall<Record<string, unknown>>(prompt, tokens, schema, system),
         normalizeItinerary,
       );
-    return this.generate<Itinerary>(
+    return detailCall<Itinerary>(
       buildDetailPrompt(input, overview, cities),
-      input.locale,
-      "detail",
       7000,
     );
   }
@@ -165,7 +211,9 @@ export class CloudflareAIProvider implements AIProvider {
     system?: string,
     schema?: Record<string, unknown>,
     rawResponse = false,
+    signal?: AbortSignal,
   ): Promise<T> {
+    signal?.throwIfAborted();
     const started = Date.now();
     const day = prompt.match(
       /^Write ONLY the detailed timeline for day (\d+)\//,
@@ -235,8 +283,18 @@ export class CloudflareAIProvider implements AIProvider {
             "cloudflare",
           );
         const code = String((error as { code?: unknown })?.code ?? "");
-        if (code === "4006" || /\b4006\s*:/.test(String((error as { message?: unknown })?.message ?? "")))
-          throw new PlanningGenerationError("AI_UNAVAILABLE", undefined, undefined, "cloudflare");
+        if (
+          code === "4006" ||
+          /\b4006\s*:/.test(
+            String((error as { message?: unknown })?.message ?? ""),
+          )
+        )
+          throw new PlanningGenerationError(
+            "AI_UNAVAILABLE",
+            undefined,
+            undefined,
+            "cloudflare",
+          );
         if (["5007", "3042", "5028", "5035", "5016"].includes(code))
           throw new PlanningGenerationError(
             "AI_PROVIDER_CONFIGURATION_INVALID",
@@ -264,6 +322,7 @@ export class CloudflareAIProvider implements AIProvider {
         total_tokens?: number;
       };
     };
+    signal?.throwIfAborted();
     if (operation)
       this.usage.push({
         operation,

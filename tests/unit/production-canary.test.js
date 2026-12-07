@@ -296,7 +296,7 @@ describe("production generation gate", () => {
       await expect(runProductionCanary({
         base: "https://example.test", commit: "candidate", runId: "candidate-test",
         mode: "candidate", request, output: directory,
-        testCases: [{ id: "single", promoted: true, request: {} }],
+        testCases: [{ id: "single", candidate: true, request: {} }],
       })).rejects.toThrow("V2 production gate failed");
       expect(submitted.headers["X-Planning-Pipeline"]).toBe("v2");
       const report = JSON.parse(await fs.readFile(path.join(directory, "candidate.json"), "utf8"));
