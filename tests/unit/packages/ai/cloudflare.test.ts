@@ -19,9 +19,76 @@ describe("Cloudflare AI provider", () => {
     });
     expect(run.mock.calls[0][1]).toMatchObject({
       response_format: { type: "json_object" },
+      max_tokens: 2000,
       temperature: 0.2,
     });
   });
+  const qwenModel = "@cf/qwen/qwen3.8-27b";
+
+  it("sends Qwen's schema envelope and records chat completion usage", async () => {
+    const content = '{"activities":{}}';
+    const usage = {
+      prompt_tokens: 120,
+      completion_tokens: 40,
+      total_tokens: 160,
+    };
+    const run = vi.fn().mockResolvedValue({
+      choices: [{ finish_reason: "stop", message: { content, refusal: null } }],
+      usage,
+    });
+    const provider = new CloudflareAIProvider({ run }, qwenModel);
+    const schema = {
+      type: "object",
+      properties: { activities: { type: "object" } },
+    };
+
+    await expect(
+      provider.fillDay("Fill the test day", "en", 3000, schema),
+    ).resolves.toEqual({ activities: {} });
+    expect(run.mock.calls[0]).toMatchObject([
+      qwenModel,
+      {
+        max_completion_tokens: 3000,
+        chat_template_kwargs: { enable_thinking: false },
+        response_format: {
+          type: "json_schema",
+          json_schema: { name: "travel_plan", schema },
+        },
+      },
+    ]);
+    expect(run.mock.calls[0][1]).not.toHaveProperty("max_tokens");
+    expect(provider.getUsage()).toMatchObject([
+      {
+        model: qwenModel,
+        input_tokens: 120,
+        output_tokens: 40,
+        total_tokens: 160,
+      },
+    ]);
+
+    await expect(
+      provider.supplementRaw("Fill test data", "en", schema),
+    ).resolves.toEqual({ response: content, usage });
+  });
+
+  it.each([
+    { finish_reason: "length", message: { content: '{"a":1}' } },
+    {
+      finish_reason: "stop",
+      message: { content: '{"a":1}', refusal: "declined" },
+    },
+  ])("rejects an incomplete or refused Qwen completion", async (choice) => {
+    const run = vi.fn().mockResolvedValue({ choices: [choice] });
+    const provider = new CloudflareAIProvider({ run }, qwenModel);
+    await expect(provider.translateTexts({ a: "test" }, "vi")).rejects.toThrow(
+      "Workers AI returned an empty response",
+    );
+    expect(run.mock.calls[0][1]).toMatchObject({
+      response_format: { type: "json_object" },
+    });
+    expect(provider.getUsage()).toMatchObject([{ outcome: "invalid_output" }]);
+  });
+
   it("propagates quota errors and rejects invalid model output", async () => {
     const run = vi
       .fn()

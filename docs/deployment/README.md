@@ -48,8 +48,8 @@ SMTP acceptance confirms relay handoff, not delivery to the recipient's inbox.
 
 Pull requests run tests without production configuration. Production deployment
 requires green build, coverage, web/mobile E2E, database and security checks,
-followed by live-model candidate checks, migration checks, deployment, revision
-smoke, Queue/consumer/DLQ verification and production canary generation. The Queue
+followed by migration checks, deployment, revision smoke and Queue/consumer/DLQ
+verification. Automated deployment checks use no production inference. The Queue
 check retries metadata propagation up to 12 times, five seconds apart, and still
 fails persistent configuration errors.
 
@@ -69,3 +69,28 @@ Keep detailed operational evidence under `.private/deployment/` or ignored
 `test-results/`. Removing a tracked file does not remove earlier Git versions. If
 a real credential was published, revoke/rotate it and plan history removal
 separately; `.gitignore` is not credential remediation.
+
+## Workers AI model change
+
+Compare the current production model and
+[`@cf/qwen/qwen3.8-27b`](https://developers.cloudflare.com/workers-ai/models/qwen3.8-27b/)
+on the same application revision using an isolated Worker, test database, test
+queue and separately billed Workers AI quota. CI uses binding fixtures. A
+separate staging Worker alone does not provide separate provider quota.
+
+Run a short trip first, then a sparse destination and a 10-day single
+destination. Use synthetic inputs and request fresh generation so a cache hit
+cannot stand in for a model call. Check the saved and reopened itinerary, JSON
+and trip validation, destination and day count, repeat visits, job duration
+and model/usage recorded by the job. Continue only when the candidate passes
+validation and matches the baseline completion rate over these cases.
+
+Record the current model and Cloudflare deployment version before switching.
+To release, set the GitHub production environment variables `AI_PROVIDER=cloudflare`
+and `CLOUDFLARE_AI_MODEL=@cf/qwen/qwen3.8-27b`, then run the CI/CD workflow on
+`main`. Verify health, revision and queue bindings. With `PLANNING_V2_PERCENT=0`,
+this switch changes the live V1 model. Review real-job completion, provider
+and JSON errors, and duration against the previous model over the first
+24 hours. If a compatibility error or a completion regression appears,
+restore the previous model variable and deploy again. For urgent recovery,
+roll back the Worker version and restore the variable before the next deploy.
