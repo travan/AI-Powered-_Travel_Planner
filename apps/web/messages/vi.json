@@ -1006,7 +1006,7 @@
     "DATE_INVALID": "Ngày đi/về không hợp lệ.",
     "DATE_ORDER": "Ngày về phải sau ngày đi.",
     "END_DATE_REQUIRED": "Chọn ngày kết thúc hoặc dùng số ngày.",
-    "TRIP_LENGTH": "Chuyến đi cần từ 1 đến 30 ngày.",
+    "TRIP_LENGTH": "Chuyến đi cần từ 1 đến 45 ngày.",
     "TRAVELERS_INVALID": "Cần ít nhất một người lớn, tối đa 20 khách; tuổi trẻ em từ 0–17.",
     "ROOMS_INVALID": "Số phòng cần từ 1–20.",
     "TIME_INVALID": "Thời gian di chuyển không hợp lệ.",
@@ -1117,7 +1117,7 @@
   "plannerUX": {
     "intro": "Bạn xuất phát từ đâu và muốn đi đâu? Các phần còn lại có thể để hệ thống đề xuất.",
     "required_legend": "Thông tin bắt buộc. Các phần còn lại có mặc định hoặc để hệ thống đề xuất.",
-    "days_hint": "Mặc định 3 ngày. Giữ nguyên hoặc điều chỉnh từ 1–30 ngày.",
+    "days_hint": "Mặc định 3 ngày. Giữ nguyên hoặc điều chỉnh từ 1–45 ngày.",
     "adults_hint": "Mặc định 2 người lớn. Thêm trẻ em trong phần tùy chỉnh nhóm.",
     "settings_title": "Xem thiết lập đề xuất",
     "settings_hint": "Không cần điền thêm. Phương tiện và chi phí được đề xuất nếu bạn chưa đặt tiêu chí riêng. Ứng dụng không tự đặt dịch vụ.",

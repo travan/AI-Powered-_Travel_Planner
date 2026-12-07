@@ -166,6 +166,60 @@ describe("travel enrichment", () => {
       url: "https://example.org/museum",
     });
   });
+  it("keeps only exact, fresh event evidence through request enrichment", () => {
+    const p = plan();
+    p.days[0]!.date = "2026-12-12";
+    p.days[0]!.city_slug = "da-nang";
+    const id = "event:11111111-1111-1111-1111-111111111111";
+    const event = {
+      occurrence_id: id,
+      source_id: "Q12345",
+      source_url: "https://www.wikidata.org/wiki/Q12345",
+      license_url: "https://creativecommons.org/publicdomain/zero/1.0/",
+      city_slug: "da-nang",
+      local_start_date: "2026-12-12",
+      local_end_date: "2026-12-12",
+      timezone: "Asia/Ho_Chi_Minh",
+      status: "scheduled" as const,
+      observed_at: new Date().toISOString(),
+      verified_at: new Date().toISOString(),
+    };
+    const catalog = structuredClone(cities);
+    catalog[0]!.activities.push({
+      id,
+      title: "Da Nang Festival",
+      category: "event",
+      tags: [],
+      estimated_cost: null,
+      currency: "VND",
+      duration_minutes: null,
+      source: "wikidata",
+      event,
+    });
+    const activity = {
+      name: "Da Nang Festival",
+      kind: "visit" as const,
+      category: "attraction",
+      time: "09:00",
+      duration: "1h",
+      duration_minutes: 60,
+      description: "Visit the sourced festival.",
+      cost: null,
+      currency: "VND",
+      maps_link: "",
+      evidence: { source: "catalog" as const, source_id: id },
+    };
+    p.days[0]!.activities = [activity];
+    const input = { planning: createPlanningCriteria() } as ItineraryInput;
+    expect(enrichTravel(p, catalog, input).days[0]!.activities[0]!.evidence).toMatchObject({
+      source: "catalog",
+      source_id: id,
+      url: event.source_url,
+    });
+    p.days[0]!.activities = [{ ...activity, name: "Different event" }];
+    expect(enrichTravel(p, catalog, input).days[0]!.activities[0]!.evidence?.source)
+      .not.toBe("catalog");
+  });
   it("reconciles the Ha Giang group estimate without duplicating main travel", () => {
     const p = plan();
     p.num_days = 7;

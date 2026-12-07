@@ -3,6 +3,7 @@ import { GenerationStore } from "../../../../../../apps/server/src/modules/itine
 import { JourneyService } from "../../../../../../apps/server/src/modules/itinerary/journey/journey.service";
 import { PlanningGenerationError } from "../../../../../../packages/ai/src/providers/planning-generation-error";
 import { supplementWithFallback } from "../../../../../../apps/server/src/modules/itinerary/generation/supplement-fallback";
+import { malaysiaSingaporeRequest } from "../../../../fixtures/malaysia-singapore-request";
 
 // A durable ledger and a single global slot across independently constructed workers.
 function database() {
@@ -55,6 +56,28 @@ function database() {
 }
 afterEach(() => vi.useRealTimers());
 describe("generation dispatch durability", () => {
+  it("gives an admitted 31-day journey a 60-minute deadline", async () => {
+    const client = {
+      query: vi.fn(async (sql: string, _params?: unknown[]) => {
+        if (sql.includes("as allowed")) return { rows: [{ allowed: true }] };
+        if (sql.includes("with generation as")) return { rows: [{ id: "long-job" }] };
+        return { rows: [] };
+      }),
+      release: vi.fn(),
+    };
+    const request = malaysiaSingaporeRequest();
+    request.num_days = 31;
+    delete request.flexible_month;
+    request.start_date = "2027-01-10";
+    request.end_date = "2027-02-09";
+    const store = new GenerationStore(
+      { connect: vi.fn().mockResolvedValue(client) } as never,
+      {} as never,
+    );
+    expect(await store.admit("user", request)).toBe("long-job");
+    expect(client.query.mock.calls.find(([sql]) => sql.includes("with generation as"))?.[1]?.[5])
+      .toBe(60);
+  });
   it("recovers only a saved itinerary and never replays old supplement output", async () => {
     const client = {
       query: vi.fn(async (sql: string) => ({

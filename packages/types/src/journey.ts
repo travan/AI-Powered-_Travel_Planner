@@ -305,12 +305,12 @@ export function validatePlanning(input: Partial<ItineraryInput>): {
     );
   if (
     !Number.isInteger(tripDayCount({ ...input })) ||
-    tripDayCount({ ...input }) > 30 ||
+    tripDayCount({ ...input }) > 45 ||
     tripDayCount({ ...input }) < 1
   )
     issue(
       "TRIP_LENGTH",
-      "Chuyến đi cần từ 1 đến 30 ngày.",
+      "Chuyến đi cần từ 1 đến 45 ngày.",
       "num_days",
       "error",
     );

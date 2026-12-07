@@ -35,7 +35,7 @@ export function generationInput(dto: GenerateItineraryDto): ItineraryInput {
       ? "DATE_INVALID"
       : dto.start_date && dto.end_date && dto.end_date < dto.start_date
         ? "DATE_ORDER"
-        : tripDayCount(dto) < 1 || tripDayCount(dto) > 30
+        : tripDayCount(dto) < 1 || tripDayCount(dto) > 45
           ? "TRIP_LENGTH"
           : undefined;
   if (dateIssue)

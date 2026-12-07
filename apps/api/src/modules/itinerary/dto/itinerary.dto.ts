@@ -20,7 +20,7 @@ export const generateItineraryDto = z.object({
   cities: z.array(z.string().trim().min(1).max(120)).min(1).max(10),
   start_date: dateOnly.optional(),
   end_date: dateOnly.optional(),
-  num_days: z.coerce.number().int().min(1).max(30).optional(),
+  num_days: z.coerce.number().int().min(1).max(45).optional(),
   budget: z.coerce.number().positive().optional(),
   currency: z.string().trim().length(3).toUpperCase().default("USD"),
   trip_style: z.enum([

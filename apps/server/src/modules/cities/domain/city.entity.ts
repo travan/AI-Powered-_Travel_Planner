@@ -39,9 +39,27 @@ export type CityActivity = {
   currency: string;
   duration_minutes: number | null;
   source: string;
+  /** Dated source observation; an AI name alone never establishes an event. */
+  event?: EventOccurrenceEvidence;
+};
+
+export type EventOccurrenceEvidence = {
+  occurrence_id: string;
+  source_id: string;
+  source_url: string;
+  license_url: string;
+  city_slug: string;
+  local_start_date: string;
+  local_end_date: string;
+  timezone: string;
+  status: "scheduled" | "cancelled" | "postponed";
+  observed_at: string;
+  verified_at: string;
 };
 
 export type CityPlanningData = City & {
+  /** A named public-place search completed recently, including zero matches. */
+  source_alternatives_checked?: boolean;
   places: CityPlace[];
   activities: CityActivity[];
 };

@@ -76,7 +76,7 @@ export function validationErrorParams(
   if (
     Number.isInteger(source.day) &&
     Number(source.day) >= 1 &&
-    Number(source.day) <= 30
+    Number(source.day) <= 45
   )
     result.day = Number(source.day);
   for (let i = 1; i <= 5; i++) {

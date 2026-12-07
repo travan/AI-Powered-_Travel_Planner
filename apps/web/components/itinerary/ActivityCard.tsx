@@ -116,7 +116,11 @@ export function ActivityCard({
     };
     const source =
       activity.evidence?.source === "catalog"
-        ? "Dữ liệu địa điểm"
+        ? activity.evidence.source_id?.startsWith("event:")
+          ? vi
+            ? "Sự kiện từ Wikidata · dữ liệu cộng đồng, cần xác minh"
+            : "Wikidata event · community data, verify before visiting"
+          : "Dữ liệu địa điểm"
         : activity.evidence?.source === "user"
           ? "Bạn cung cấp"
           : "Gợi ý AI — cần xác minh";
@@ -189,6 +193,19 @@ export function ActivityCard({
           <div className="mt-3 space-y-2 leading-6">
             <p>
               {t(source)}
+              {activity.evidence?.url?.startsWith("https://www.openstreetmap.org/") && (
+                <>
+                  {" · "}
+                  <a
+                    href="https://www.openstreetmap.org/copyright"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline"
+                  >
+                    © OpenStreetMap contributors
+                  </a>
+                </>
+              )}
               {activity.evidence?.verified_at
                 ? ` · ${vi ? "Cập nhật" : "Updated"} ${activity.evidence.verified_at}`
                 : ""}

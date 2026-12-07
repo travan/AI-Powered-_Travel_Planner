@@ -159,6 +159,7 @@ async function grantApplicationRole(client, databaseName, appUser, adminUser) {
     "planning_ai_attempts",
     "planning_generations",
     "planning_generation_ai",
+    "planning_generation_ai_stages",
     "planning_admission_capacity",
     "planning_ai_slots",
     "planning_submission_keys",
@@ -167,6 +168,7 @@ async function grantApplicationRole(client, databaseName, appUser, adminUser) {
     "accommodations",
     "user_prompt_history",
     "itinerary_translations",
+    "event_occurrences",
   ]) {
     const relation = quoteIdentifier(table);
     const policy = quoteIdentifier(`backend_${appUser}`);

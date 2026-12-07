@@ -1,6 +1,10 @@
 import { normalizeItinerary as normalizeOllamaItinerary } from "../normalize-itinerary.js";
 export { normalizeItinerary as normalizeOllamaItinerary } from "../normalize-itinerary.js";
-import type { AIProvider, PreFetchedCityData } from "../provider.js";
+import type {
+  AIExecutionOptions,
+  AIProvider,
+  PreFetchedCityData,
+} from "../provider.js";
 import type {
   ItineraryInput,
   ItineraryOverview,
@@ -49,6 +53,7 @@ export class OllamaProvider implements AIProvider {
   async generateOverview(
     input: ItineraryInput,
     cityData: PreFetchedCityData[],
+    _options?: AIExecutionOptions,
   ): Promise<ItineraryOverview> {
     const cities = cityData.map((city) => city.city);
     const totalDays = getTripDays(input);
@@ -79,6 +84,7 @@ export class OllamaProvider implements AIProvider {
     input: ItineraryInput,
     overview: ItineraryOverview,
     cityData: PreFetchedCityData[],
+    options?: AIExecutionOptions,
   ): Promise<Itinerary> {
     if (overview.total_days >= 3)
       return generateDailyPlan(
@@ -97,6 +103,7 @@ export class OllamaProvider implements AIProvider {
               (payload) =>
                 this.usage.push(toUsage(payload, this.detailModel, "detail")),
               schema,
+              options?.signal,
             ),
           ),
         normalizeOllamaItinerary,
@@ -110,6 +117,8 @@ export class OllamaProvider implements AIProvider {
       Math.min(1_800_000, Math.max(180_000, overview.total_days * 120_000)),
       (payload) =>
         this.usage.push(toUsage(payload, this.detailModel, "detail")),
+      undefined,
+      options?.signal,
     );
     return normalizeOllamaItinerary(parseJsonRecord(content));
   }
@@ -146,6 +155,7 @@ async function generateJson(
   timeoutMs = 180_000,
   onPayload?: (payload: Record<string, unknown>) => void,
   schema?: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<string> {
   const response = await fetch(endpoint, {
     method: "POST",
@@ -161,13 +171,17 @@ async function generateJson(
       stream: true,
       options: { temperature: 0.2, num_predict: maxTokens },
     }),
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+      : AbortSignal.timeout(timeoutMs),
   });
 
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
     throw Object.assign(
-      new Error(`Ollama request for ${model} failed with HTTP ${response.status}`),
+      new Error(
+        `Ollama request for ${model} failed with HTTP ${response.status}`,
+      ),
       { status: response.status, headers: response.headers },
     );
   }

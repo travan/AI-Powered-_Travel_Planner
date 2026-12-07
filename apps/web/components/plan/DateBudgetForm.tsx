@@ -43,7 +43,7 @@ export function DateBudgetForm({ form, update }: Props) {
             <input
               type="number"
               min={1}
-              max={30}
+              max={45}
               value={form.num_days}
               onChange={(e) => update("num_days", Number(e.target.value))}
               className="w-24 rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
