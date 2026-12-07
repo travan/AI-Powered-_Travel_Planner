@@ -112,7 +112,6 @@ All application endpoints are served under `/api` except `/health`.
 ### Auth
 
 ```text
-POST /api/auth/account-exists
 POST /api/auth/register
 POST /api/auth/session
 GET  /api/auth/me

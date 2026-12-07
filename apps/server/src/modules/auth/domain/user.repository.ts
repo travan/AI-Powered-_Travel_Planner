@@ -22,7 +22,6 @@ export interface UserRepository {
   createLocalUser(input: CreateLocalUserInput): Promise<User>;
   verifyLocalCredentials(input: VerifyCredentialsInput): Promise<User | null>;
   getById(userId: string): Promise<User | null>;
-  existsByEmail(email: string): Promise<boolean>;
   createSession(input: SessionTokens): Promise<UserSessionRecord>;
   getRefreshUser(refreshToken: string): Promise<User | null>;
   getSessionUser(token: string): Promise<User | null>;

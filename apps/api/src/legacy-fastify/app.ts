@@ -29,18 +29,24 @@ export async function buildApp() {
       .filter((origin) => origin.length > 0),
   ]);
 
+  const allowOrigin = (origin: string | undefined) =>
+    !origin || allowedOrigins.has(origin);
+
   // ─── Plugins ────────────────────────────────────────────────────────────────
 
   await app.register(helmet, { contentSecurityPolicy: false });
 
+  app.addHook("onRequest", async (request, reply) => {
+    if (!allowOrigin(request.headers.origin)) {
+      return reply.header("Vary", "Origin").status(403).send({
+        statusCode: 403,
+        message: "Forbidden",
+      });
+    }
+  });
+
   await app.register(cors, {
-    origin: (origin, cb) => {
-      if (!origin || allowedOrigins.has(origin)) {
-        cb(null, true);
-        return;
-      }
-      cb(new Error("Origin not allowed"), false);
-    },
+    origin: (origin, cb) => cb(null, allowOrigin(origin)),
     credentials: true,
   });
 

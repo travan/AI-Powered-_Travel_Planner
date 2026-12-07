@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiRequestError,
-  checkAccountExists,
   generateItinerary,
   getItinerary,
   getSavedTripItinerary,
@@ -192,16 +191,6 @@ describe("web api client", () => {
 
     await expect(searchCities("to")).resolves.toEqual([]);
     await expect(getPopularCities()).resolves.toEqual([]);
-  });
-
-  it("treats account existence network failures as an unavailable hint", async () => {
-    vi.spyOn(globalThis, "fetch" as never).mockRejectedValue(
-      new TypeError("Failed to fetch"),
-    );
-
-    await expect(
-      checkAccountExists("traveler@example.com"),
-    ).resolves.toBeNull();
   });
 
   it("returns prompt history and handles non-ok as empty", async () => {

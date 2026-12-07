@@ -47,15 +47,23 @@ export async function buildApp(): Promise<NestExpressApplication> {
     })
   );
 
+  const allowedOrigins = config.allowedOrigins;
+  const allowQuickTunnelOrigins = config.allowQuickTunnelOrigins;
+  const allowOrigin = (origin: string | undefined) =>
+    isAllowedCorsOrigin(origin, allowedOrigins, allowQuickTunnelOrigins);
+
   app.use(helmet({ contentSecurityPolicy: false }));
+  app.use((req: import("express").Request, res: import("express").Response, next: import("express").NextFunction) => {
+    res.vary("Origin");
+    if (!allowOrigin(req.get("Origin"))) {
+      res.status(403).json({ statusCode: 403, message: "Forbidden" });
+      return;
+    }
+    next();
+  });
   app.enableCors({
-    origin: (origin: string | undefined, cb: (error: Error | null, allow: boolean) => void) => {
-      if (isAllowedCorsOrigin(origin, config.allowedOrigins, config.allowQuickTunnelOrigins)) {
-        cb(null, true);
-        return;
-      }
-      cb(new Error("Origin not allowed"), false);
-    },
+    origin: (origin: string | undefined, cb: (error: Error | null, allow: boolean) => void) =>
+      cb(null, allowOrigin(origin)),
     credentials: true,
     exposedHeaders: ["Retry-After", "X-Request-Id"],
   });

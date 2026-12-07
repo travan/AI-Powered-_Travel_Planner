@@ -165,7 +165,7 @@ open the appropriate section and focus the first missing required input.
 For a local web demo on port 3107 proxied to the API on 4107, include
 `http://localhost:3107,http://127.0.0.1:3107` in the API process's `CORS_ORIGINS`
 (append to existing allowed origins). Otherwise browser POST requests can fail
-with `Origin not allowed`, even though server-to-server smoke checks succeed.
+with HTTP `403`, even though server-to-server smoke checks succeed.
 The local demo runtime was updated accordingly; production origins stay explicit.
 
 ## UI review refinements

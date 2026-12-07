@@ -23,7 +23,6 @@ authentication unexpectedly.
 
 The web client calls the first-party Nest API:
 
-- `POST /api/auth/account-exists`
 - `POST /api/auth/register`
 - `POST /api/auth/session`
 - `GET /api/auth/me`

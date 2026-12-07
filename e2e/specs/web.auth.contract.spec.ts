@@ -174,9 +174,6 @@ test.describe("web auth contract flows", () => {
     await page.goto("/login");
     await page.getByTestId("web-auth-email").fill(identity.email);
     await page.getByTestId("web-auth-password").focus();
-    await expect(
-      page.getByTestId("web-auth-account-checking"),
-    ).not.toBeVisible();
     await page.getByTestId("web-auth-forgot-password").click();
     await expect(page.getByTestId("web-auth-success")).toContainText(
       /password reset email sent/i,

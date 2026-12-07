@@ -7,7 +7,6 @@ const authStoreMock = {
     createUserSession: vi.fn(),
     getUserById: vi.fn(),
     revokeUserSession: vi.fn(),
-    userExistsByEmail: vi.fn(),
     verifyLocalUserCredentials: vi.fn(),
 };
 const authStorePath = require.resolve("../../../../../../../../apps/api/dist/db/auth-store.js");
@@ -84,9 +83,7 @@ describe("AuthService", () => {
         });
     });
     it("gets current user and revokes logout token through repositories", async () => {
-        vi.mocked(auth_store_js_1.userExistsByEmail).mockResolvedValue(true);
         vi.mocked(auth_store_js_1.getUserById).mockResolvedValue(user);
-        await expect(service.accountExists(user.email)).resolves.toBe(true);
         await expect(service.getMe(user.id)).resolves.toMatchObject({ ok: true });
         await expect(service.logout("token")).resolves.toEqual({ ok: true });
         expect(auth_store_js_1.revokeUserSession).toHaveBeenCalledWith("token");

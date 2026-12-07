@@ -67,15 +67,6 @@ export async function getUserById(userId: string): Promise<AuthUser | null> {
   return result.rows[0] ?? null;
 }
 
-export async function userExistsByEmail(email: string): Promise<boolean> {
-  const result = await query<{ exists: boolean }>(
-    "select exists(select 1 from users where email = $1) as exists",
-    [normalizeEmail(email)]
-  );
-
-  return Boolean(result.rows[0]?.exists);
-}
-
 export async function createUserSession(input: {
   userId: string;
   token: string;

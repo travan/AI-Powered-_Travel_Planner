@@ -1,10 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const auth_dto_1 = await import("../../../../../../../../apps/api/dist/modules/auth/dto/auth.dto");
 describe("auth DTO validation", () => {
-    it("normalizes email input for account checks and login", () => {
-        expect(auth_dto_1.accountExistsQueryDto.parse({ email: "  Host@Horizon.Local " })).toEqual({
-            email: "host@horizon.local",
-        });
+    it("normalizes email input for login", () => {
         expect(auth_dto_1.loginDto.parse({ email: "  Linh@Horizon.Local ", password: "demo123456" })).toEqual({
             email: "linh@horizon.local",
             password: "demo123456",
