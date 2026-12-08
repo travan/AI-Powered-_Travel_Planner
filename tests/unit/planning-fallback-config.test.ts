@@ -90,6 +90,8 @@ describe("shared deployment and runtime fallback configuration", () => {
       expect(valid.stderr).toBe("");
       expect(valid.status).toBe(0);
       const config = JSON.parse(readFileSync(output, "utf8"));
+      expect(config.keep_vars).toBe(true);
+      expect(config.vars).not.toHaveProperty("CLOUDFLARE_AI_MODEL");
       expect(fallbackSources(config.vars.AI_FALLBACK_PROVIDERS)).toEqual([source]);
     } finally {
       rmSync(directory, { recursive: true, force: true });
