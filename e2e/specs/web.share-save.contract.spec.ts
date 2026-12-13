@@ -29,7 +29,8 @@ test.describe("web share and save contract flows", () => {
     await expect(field).toHaveValue(/\/shared\/[\w-]{43}$/);
     const url = await field.inputValue();
     await page.getByRole("button", { name: "Copy link", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("Link copied!");
+    const shareStatus = page.getByRole("region", { name: "Share itinerary", exact: true }).getByRole("status");
+    await expect(shareStatus).toContainText("Link copied!");
     const anonymous = await browser.newContext();
     const visitor = await anonymous.newPage();
     try {
@@ -48,9 +49,7 @@ test.describe("web share and save contract flows", () => {
       await page
         .getByRole("button", { name: "Disable sharing", exact: true })
         .click();
-      await expect(page.getByRole("status")).toContainText(
-        "Sharing is disabled.",
-      );
+      await expect(shareStatus).toContainText("Sharing is disabled.");
       const response = await visitor.reload();
       expect(response?.status()).toBe(404);
     } finally {

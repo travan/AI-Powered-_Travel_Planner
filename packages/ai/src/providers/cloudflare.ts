@@ -36,6 +36,8 @@ export type WorkersAIBinding = {
   run(model: string, input: Record<string, unknown>): Promise<unknown>;
 };
 
+const QWEN_MODEL = "@cf/qwen/qwen3.8-27b";
+
 export class CloudflareAIProvider implements AIProvider {
   private readonly usage: AiTokenUsage[] = [];
   constructor(
@@ -238,6 +240,7 @@ export class CloudflareAIProvider implements AIProvider {
       phase: fullRepair ? "full_repair" : phase,
       day: day ? Number(day) : undefined,
     } as Pick<AiTokenUsage, "phase" | "day">;
+    const isQwen = this.model === QWEN_MODEL;
     const output = (await this.ai
       .run(this.model, {
         messages: [
@@ -248,9 +251,17 @@ export class CloudflareAIProvider implements AIProvider {
           { role: "user", content: prompt },
         ],
         response_format: schema
-          ? { type: "json_schema", json_schema: schema }
+          ? {
+              type: "json_schema",
+              json_schema: isQwen ? { name: "travel_plan", schema } : schema,
+            }
           : { type: "json_object" },
-        max_tokens: maxTokens,
+        ...(isQwen
+          ? {
+              max_completion_tokens: maxTokens,
+              chat_template_kwargs: { enable_thinking: false },
+            }
+          : { max_tokens: maxTokens }),
         temperature: 0.2,
       })
       .catch((error: unknown) => {
@@ -316,6 +327,10 @@ export class CloudflareAIProvider implements AIProvider {
         throw error;
       })) as {
       response?: string | object;
+      choices?: Array<{
+        finish_reason: string;
+        message: { content: string | null; refusal?: string | null };
+      } | null>;
       usage?: {
         prompt_tokens?: number;
         completion_tokens?: number;
@@ -335,14 +350,19 @@ export class CloudflareAIProvider implements AIProvider {
         duration_ms: Date.now() - started,
         outcome: "received",
       });
-    if (rawResponse) return output as T;
+    const choice = output?.choices?.[0];
+    const content =
+      choice?.finish_reason === "stop" && !choice.message?.refusal
+        ? choice.message?.content
+        : undefined;
+    const chatCompletion = Array.isArray(output?.choices);
+    const response = chatCompletion ? content : output?.response;
+    if (rawResponse)
+      return (chatCompletion ? { response, usage: output?.usage } : output) as T;
     try {
-      if (!output?.response)
-        throw new Error("Workers AI returned an empty response");
+      if (!response) throw new Error("Workers AI returned an empty response");
       const result =
-        typeof output.response === "string"
-          ? JSON.parse(output.response)
-          : output.response;
+        typeof response === "string" ? JSON.parse(response) : response;
       if (!result || typeof result !== "object" || Array.isArray(result))
         throw new Error("Workers AI returned invalid JSON");
       return result as T;

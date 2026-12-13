@@ -48,6 +48,9 @@ export function TranslationControls({
   const [status, setStatus] = useState<"idle" | "queued" | "processing">(
     "idle",
   );
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [originalOverride, setOriginalOverride] = useState(false);
+  useEffect(() => setOriginalOverride(false), [locale]);
   const [selected, setSelected] = useState("original");
   const [error, setError] = useState<DisplayError | null>(null);
   const [jobId, setJobId] = useState<string>();
@@ -57,6 +60,7 @@ export function TranslationControls({
   useEffect(() => {
     const current = ++epoch.current;
     setData(null);
+    setOriginalOverride(false);
     setSelected("original");
     onChange(null);
     setJobId(undefined);
@@ -77,7 +81,7 @@ export function TranslationControls({
       abort.abort();
       epoch.current++;
     };
-  }, [plan, path, token, onChange]);
+  }, [plan, path, token, onChange, loadAttempt]);
   useEffect(() => {
     if (!jobId) return;
     const current = epoch.current;
@@ -138,6 +142,9 @@ export function TranslationControls({
           translation?: ItineraryTranslation;
         }>(path, token, {
           target_locale: target,
+          ...(target === (data.source.locale ?? plan.locale) && {
+            repair_mixed_language: true,
+          }),
           source_version: data.source_version,
         });
         if (current !== epoch.current) return;
@@ -167,12 +174,13 @@ export function TranslationControls({
         if (current === epoch.current) submitting.current = false;
       }
     },
-    [data, path, token],
+    [data, path, token, plan.locale],
   );
   const sourceChanged =
     plan.version !== undefined &&
     data?.source.version !== undefined &&
     plan.version !== data.source.version;
+  const sourceLocale = data?.source.locale ?? plan.locale;
   const available = sourceChanged
     ? []
     : (data?.translations.filter(
@@ -183,9 +191,8 @@ export function TranslationControls({
       !data ||
       sourceChanged ||
       status !== "idle" ||
-      error ||
-      plan.locale === locale ||
-      !plan.locale ||
+      originalOverride ||
+      sourceLocale === locale ||
       available.some((entry) => entry.target_locale === locale) ||
       attempted.current.has(`${data.source_version}:${locale}`)
     )
@@ -195,15 +202,15 @@ export function TranslationControls({
     data,
     sourceChanged,
     status,
-    error,
-    plan.locale,
+    originalOverride,
+    sourceLocale,
     locale,
     available,
     translate,
   ]);
   useEffect(() => {
     const entry =
-      plan.locale === locale || sourceChanged
+      sourceChanged || originalOverride
         ? undefined
         : data?.translations.find(
             (translation) =>
@@ -221,11 +228,12 @@ export function TranslationControls({
     } catch {
       setError({ code: "TRANSLATION_INVALID_TEXT" });
     }
-  }, [data, locale, onChange, plan.locale, sourceChanged]);
+  }, [data, locale, onChange, sourceLocale, sourceChanged, originalOverride]);
 
   const choose = (value: string) => {
-    const language = value === "original" ? plan.locale : value;
+    const language = value === "original" ? sourceLocale : value;
     setError(null);
+    setOriginalOverride(value === "original");
     if (language === "vi" || language === "en") setLocale(language);
     else {
       onChange(null);
@@ -240,9 +248,9 @@ export function TranslationControls({
       <p className="text-sm">
         {t("source_language")}:{" "}
         <strong>
-          {plan.locale === "vi"
+          {sourceLocale === "vi"
             ? "Tiếng Việt"
-            : plan.locale === "en"
+            : sourceLocale === "en"
               ? "English"
               : t("unknown")}
         </strong>
@@ -264,19 +272,21 @@ export function TranslationControls({
           </select>
         </label>
         {(["en", "vi"] as const)
-          .filter((target) => target !== plan.locale)
+          .filter((target) => target !== sourceLocale || target === locale)
           .map((target) => (
             <button
               key={target}
               type="button"
               disabled={!data || sourceChanged || status !== "idle"}
               onClick={() => {
+                setOriginalOverride(false);
                 setLocale(target);
-                void translate(target);
+                if (!available.some((entry) => entry.target_locale === target))
+                  void translate(target);
               }}
               className="rounded-full border border-primary px-4 py-2 text-sm font-bold text-primary disabled:opacity-50"
             >
-              {t("translate_to", {
+              {t(target === sourceLocale ? "repair_language" : "translate_to", {
                 language: target === "vi" ? "Tiếng Việt" : "English",
               })}
             </button>
@@ -286,19 +296,24 @@ export function TranslationControls({
         <p className="text-sm text-amber-800">{t("stale")}</p>
       )}
       {status !== "idle" && <p role="status">{t(status)}</p>}
-      {plan.locale && plan.locale !== locale && selected === "original" && (
-        <p role="status" className="text-sm text-amber-800">
-          {t("showing_original")}
-        </p>
-      )}
+      {!originalOverride &&
+        sourceLocale !== locale &&
+        selected === "original" && (
+          <p role="status" className="text-sm text-amber-800">
+            {t("showing_original")}
+          </p>
+        )}
       {error && (
         <div role="alert" className="text-sm text-error">
           <p>{issueText(error)}</p>
-          {data && !sourceChanged && plan.locale !== locale && (
+          {(!data || !sourceChanged) && (
             <button
               type="button"
               disabled={status !== "idle"}
-              onClick={() => void translate(locale)}
+              onClick={() => {
+                if (data) void translate(locale);
+                else setLoadAttempt((previous) => previous + 1);
+              }}
               className="mt-2 min-h-11 scroll-mt-24 scroll-mb-32 rounded-full border border-primary px-4 py-2 font-bold text-primary disabled:opacity-50"
             >
               {t("retry")}

@@ -50,12 +50,17 @@ describe("text-only itinerary translations", () => {
   it("exposes descriptive strings and preserves every other field", () => {
     const segments = itineraryTextSegments(plan);
     expect(Object.keys(segments)).toEqual([
+      "title",
       "overview",
       "seasonal_notes.weather_note",
       "days.0.title",
       "days.0.activities.0.description",
     ]);
+    expect(() =>
+      applyItineraryTranslation(plan, { overview: "Incomplet" }),
+    ).toThrow("TRANSLATION_INVALID_TEXT");
     const translated = applyItineraryTranslation(plan, {
+      ...segments,
       overview: "Đi bộ và nghỉ ngơi.",
       "days.0.activities.0.description": "Ghé Café 123.",
     });
@@ -106,6 +111,7 @@ describe("text-only itinerary translations", () => {
 it("translates generated titles, system names and budget prose while preserving venue names and money", () => {
   const source = structuredClone(plan);
   const activity = source.days[0]!.activities[0]!;
+  activity.locked = false;
   activity.kind = "transfer";
   activity.name = "Return to accommodation";
   activity.price = {

@@ -49,8 +49,9 @@ SMTP acceptance confirms relay handoff, not delivery to the recipient's inbox.
 Pull requests run tests without production configuration. Production deployment
 requires green build, coverage, web/mobile E2E, database and security checks,
 followed by migration checks, deployment, revision smoke and Queue/consumer/DLQ
-verification. Live-model candidate checks require the separate quota and isolated
-environment described in the [planning canary runbook](planning-production-canary.md).
+verification. Automated deployment checks use no production inference.
+Live-model candidate checks require the separate quota and isolated environment
+described in the [planning canary runbook](planning-production-canary.md).
 The Queue
 check retries metadata propagation up to 12 times, five seconds apart, and still
 fails persistent configuration errors.
@@ -71,3 +72,30 @@ Keep detailed operational evidence under `.private/deployment/` or ignored
 `test-results/`. Removing a tracked file does not remove earlier Git versions. If
 a real credential was published, revoke/rotate it and plan history removal
 separately; `.gitignore` is not credential remediation.
+
+## Workers AI model change
+
+Compare the current production model and
+[`@cf/qwen/qwen3.8-27b`](https://developers.cloudflare.com/workers-ai/models/qwen3.8-27b/)
+on the same application revision using an isolated Worker, test database, test
+queue and separately billed Workers AI quota. CI uses binding fixtures. A
+separate staging Worker alone does not provide separate provider quota.
+
+Run a short trip first, then a sparse destination and a 10-day single
+destination. Use synthetic inputs and request fresh generation so a cache hit
+cannot stand in for a model call. Check the saved and reopened itinerary, JSON
+and trip validation, destination and day count, repeat visits, job duration
+and model/usage recorded by the job. Continue only when the candidate passes
+validation and matches the baseline completion rate over these cases.
+
+For a standalone prompt comparison, run `pnpm --dir apps/server exec tsx ../../scripts/compare-workers-ai.mts --case short-da-nang`. Configure the separately billed test account once with `SANDBOX_CLOUDFLARE_ACCOUNT`, `SANDBOX_CLOUDFLARE_AI_TOKEN` and `PLANNING_CANARY_DEDICATED_QUOTA=true`. The comparison uses an empty catalog and saves both itineraries and their measured usage for review.
+
+The report estimates inference cost from input and output tokens at public model prices (2026-12-08), including repairs. Qwen cached inputs use the discounted rate when Cloudflare reports their count. Otherwise the estimate uses full input price. Missing usage produces a null estimate. Compare total spend across attempts divided by the number of itineraries that pass review, including spend on failed attempts.
+
+After deploying the compatible adapter, record the current model and Worker version.
+In the production Worker's Variables and Secrets, set `CLOUDFLARE_AI_MODEL` to
+`@cf/qwen/qwen3.8-27b` and apply the change. The deploy workflow preserves this
+dashboard variable. To switch back, restore its previous value there.
+With `PLANNING_V2_PERCENT=0`, the new selection applies to fresh V1 generations.
+Compare completion, provider and JSON errors, and duration over the first
+24 hours.

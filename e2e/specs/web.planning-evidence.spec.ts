@@ -2,6 +2,8 @@ import { expect, test, type Page } from "./helpers/test-fixtures";
 import { API_BASE_URL } from "./helpers/e2e-helpers";
 import { queuedScenario } from "../fixtures/index.mjs";
 
+import { itineraryTextSegments } from "../../packages/types/src/translation";
+
 const trip = "11111111-1111-4111-8111-111111111111";
 function sourcePlan() {
   const plan = structuredClone(queuedScenario.itinerary.itineraries[0]);
@@ -37,6 +39,7 @@ function sourcePlan() {
           duration: "60 min",
           duration_minutes: 60,
           description: "Khám phá toàn cảnh thành phố.",
+          reason: "Ngắm thành phố từ trên cao.",
           evidence: {
             source: "catalog",
             url: "https://example.org/skypark",
@@ -165,6 +168,10 @@ test("unknown prices, cached EN/VI content and grouped notifications match the p
               source_version: "v1",
               stale: false,
               texts: {
+                ...itineraryTextSegments(plan),
+                "days.0.activities.0.reason": "See the city from above.",
+                "days.0.activities.0.price.assumption":
+                  "Check the entrance fee before visiting.",
                 "days.0.activities.0.description": "Explore the city skyline.",
               },
             },
@@ -211,6 +218,10 @@ test("unknown prices, cached EN/VI content and grouped notifications match the p
     }),
   });
   await expect(skypark).toContainText("Not estimated yet");
+  await expect(skypark).toContainText("See the city from above.");
+  await expect(skypark).toContainText(
+    "Check the entrance fee before visiting.",
+  );
   await skypark.locator("details summary").click();
   await expect(
     skypark.getByRole("link", { name: "View source" }),
@@ -226,6 +237,7 @@ test("unknown prices, cached EN/VI content and grouped notifications match the p
     panel.getByRole("heading", { name: "Trở về chỗ ở", exact: true }),
   ).toBeVisible();
   await expect(skypark).toContainText("Chưa dự tính được");
+  await expect(skypark).toContainText("Ngắm thành phố từ trên cao.");
   await expect(panel).toContainText("Tạm tính các khoản đã có giá");
   await page.getByRole("button", { name: "EN", exact: true }).click();
   await expect(
@@ -283,7 +295,10 @@ test("missing translation reports failure once, retries explicitly and ignores a
             target_locale: "en",
             source_version: "v1",
             stale: false,
-            texts: { "days.0.activities.0.description": "Late English text" },
+            texts: {
+              ...itineraryTextSegments(plan),
+              "days.0.activities.0.description": "Late English text",
+            },
           },
         },
       });

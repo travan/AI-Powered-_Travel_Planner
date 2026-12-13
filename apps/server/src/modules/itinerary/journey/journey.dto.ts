@@ -245,6 +245,7 @@ export class ChecklistStatusDto {
 }
 
 export class TranslationDto {
+  @IsOptional() @IsBoolean() repair_mixed_language?: boolean;
   @IsIn(["en", "vi"]) target_locale!: "en" | "vi";
   @IsString() @Matches(/^[a-f0-9]{64}$/) source_version!: string;
 }
