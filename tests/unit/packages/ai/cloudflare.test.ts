@@ -25,6 +25,13 @@ describe("Cloudflare AI provider", () => {
       temperature: 0.2,
     });
   });
+  it("reads chat completions from compatible Workers models independently of their ID", async () => {
+    const run = vi.fn().mockResolvedValue({ choices: [
+      { finish_reason: "stop", message: { content: '{"overview":"Translated"}' } },
+    ] });
+    const provider = new CloudflareAIProvider({ run }, "@cf/test/compatible");
+    await expect(provider.translateTexts({ overview: "Mô tả" }, "en")).resolves.toEqual({ overview: "Translated" });
+  });
   it("sends Qwen's schema envelope and records chat completion usage", async () => {
     const content = '{"activities":{}}';
     const usage = {

@@ -66,7 +66,7 @@ import * as travelTypes from "@travel/types";
 const {
   placeKey,
   itineraryTextSegments,
-  applyItineraryTranslation,
+  isCompleteItineraryTranslation,
   upgradeJourneyPlan,
   validatePlanning,
   localTripInstant,
@@ -921,6 +921,7 @@ export class JourneyService implements OnModuleInit, OnModuleDestroy {
       return this.translationError("INVALID_LOCALE");
     const source = await this.translationSource(userId, sourceKind, sourceId);
     const version = this.sourceVersion(source, sourceKind, sourceId);
+    const segments = itineraryTextSegments(source);
     const rows = await this.sql.query<ItineraryTranslation>(
       `select id::text,target_locale,source_locale,source_version,source_revision,texts,created_at from itinerary_translations where ${sourceKind === "trip" ? "trip_id" : "itinerary_id"}=$1 and ($2::text is null or target_locale=$2) order by created_at desc limit 20`,
       [sourceId, target ?? null],
@@ -931,7 +932,7 @@ export class JourneyService implements OnModuleInit, OnModuleDestroy {
       source_locale: source.locale ?? null,
       translations: rows.rows.map((row) => ({
         ...row,
-        stale: row.source_version !== version,
+        stale: row.source_version !== version || !isCompleteItineraryTranslation(segments, row.texts),
       })),
     };
   }
@@ -951,9 +952,11 @@ export class JourneyService implements OnModuleInit, OnModuleDestroy {
       sourceId,
       dto.target_locale,
     );
+    if (found.source_version !== sourceVersion)
+      return this.translationError("TRANSLATION_SOURCE_CHANGED", 409);
     const cached = found.translations.find((t) => !t.stale);
     if (cached) return { status: "cached", translation: cached };
-    if (source.locale === dto.target_locale)
+    if (source.locale === dto.target_locale && !dto.repair_mixed_language)
       return this.translationError("TRANSLATION_SAME_LANGUAGE");
     const payload = {
       sourceKind,
@@ -988,7 +991,8 @@ export class JourneyService implements OnModuleInit, OnModuleDestroy {
           });
     if (!provider.translateTexts)
       return this.translationError("TRANSLATION_PROVIDER_UNAVAILABLE", 400);
-    const entries = Object.entries(itineraryTextSegments(source));
+    const segments = itineraryTextSegments(source);
+    const entries = Object.entries(segments);
     const texts: Record<string, string> = {};
     // Bounded batches keep every provider within its response budget.
     for (let offset = 0; offset < entries.length; offset += 12) {
@@ -1001,7 +1005,7 @@ export class JourneyService implements OnModuleInit, OnModuleDestroy {
         ),
       );
     }
-    applyItineraryTranslation(source, texts); // Validate the complete allowlist before persistence.
+    if (!isCompleteItineraryTranslation(segments, texts)) throw new Error("TRANSLATION_INVALID_TEXT");
     const latest = await this.translationSource(
       userId,
       payload.sourceKind,

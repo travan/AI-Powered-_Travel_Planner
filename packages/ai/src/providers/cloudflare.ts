@@ -355,9 +355,10 @@ export class CloudflareAIProvider implements AIProvider {
       choice?.finish_reason === "stop" && !choice.message?.refusal
         ? choice.message?.content
         : undefined;
-    const response = isQwen ? content : output?.response;
+    const chatCompletion = Array.isArray(output?.choices);
+    const response = chatCompletion ? content : output?.response;
     if (rawResponse)
-      return (isQwen ? { response, usage: output?.usage } : output) as T;
+      return (chatCompletion ? { response, usage: output?.usage } : output) as T;
     try {
       if (!response) throw new Error("Workers AI returned an empty response");
       const result =

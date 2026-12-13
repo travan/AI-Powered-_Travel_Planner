@@ -1106,6 +1106,7 @@
     "unknown": "Chưa xác định",
     "viewing": "Bản đang xem",
     "original": "Bản gốc",
+    "repair_language": "Dịch phần còn lẫn ngôn ngữ sang {language}",
     "translate_to": "Dịch lịch trình sang {language}",
     "stale": "Bản gốc đã thay đổi. Tải lại lịch trình trước khi cập nhật bản dịch.",
     "queued": "Đang chờ dịch…",

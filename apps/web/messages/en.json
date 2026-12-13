@@ -1106,6 +1106,7 @@
     "unknown": "Unknown",
     "viewing": "Viewing",
     "original": "Original",
+    "repair_language": "Translate mixed-language content into {language}",
     "translate_to": "Translate itinerary to {language}",
     "stale": "The source has changed. Reload the itinerary before updating its translation.",
     "queued": "Waiting for translation…",

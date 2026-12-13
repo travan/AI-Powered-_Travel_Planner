@@ -488,6 +488,29 @@ try {
       400,
     );
     assert.equal(viewerQueued.code, "TRANSLATION_SAME_LANGUAGE");
+    const repair = await request(
+      endpoint,
+      host,
+      {
+        target_locale: "vi",
+        source_version: list.source_version,
+        repair_mixed_language: true,
+      },
+      "POST",
+      201,
+    );
+    assert.equal((await finish(repair.job_id)).status, "complete");
+    await pool.query(
+      "update itinerary_translations set texts = texts - 'overview' where id = $1",
+      [translated.translations[0].id],
+    );
+    assert.equal((await request(endpoint + "/en")).translations[0].stale, true);
+    const refreshed = await request(endpoint, host, body, "POST", 201);
+    assert.equal((await finish(refreshed.job_id)).status, "complete");
+    assert.equal(
+      (await request(endpoint + "/en")).translations[0].stale,
+      false,
+    );
     await pool.query(
       "update trip_members set status='removed' where trip_id=$1 and user_id=$2",
       [tripId, viewer],

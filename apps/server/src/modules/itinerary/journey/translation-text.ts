@@ -1,6 +1,6 @@
-import type { Activity, Itinerary } from "@travel/types";
+import type { Itinerary } from "@travel/types";
 import * as types from "@travel/types";
-const { isSystemActivityName } =
+const { translatesActivityName } =
   (types as unknown as { default?: typeof types }).default ?? types;
 /** Mask names, links and numeric tokens even when embedded in descriptive prose. */
 export function protectTranslationText(
@@ -8,13 +8,20 @@ export function protectTranslationText(
   texts: Record<string, string>,
 ) {
   const names = new Set<string>();
+  const descriptiveActivities = new Set<object>(
+    (plan.days ?? []).flatMap((day) =>
+      (day.activities ?? []).filter((activity) =>
+        translatesActivityName(activity, plan.locked_ids),
+      ),
+    ),
+  );
   const collect = (value: unknown): void => {
     if (!value || typeof value !== "object") return;
     for (const [key, v] of Object.entries(value)) {
       if (
         typeof v === "string" &&
         /^(name|city|from|to|address|provider|booking_reference)$/.test(key) &&
-        !(key === "name" && isSystemActivityName(value as Activity)) &&
+        !(key === "name" && descriptiveActivities.has(value)) &&
         v.trim()
       )
         names.add(v);
