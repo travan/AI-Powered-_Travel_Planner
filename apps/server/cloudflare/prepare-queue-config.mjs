@@ -95,6 +95,8 @@ for (const key of [
   "GEMINI_MODEL",
 ])
   if (process.env[key]?.trim()) config.vars[key] = process.env[key].trim();
+// The production Worker owns its active Workers AI model in dashboard variables.
+if (target === "production") delete config.vars.CLOUDFLARE_AI_MODEL;
 const modelKey = {
   claude: "ANTHROPIC_MODEL",
   openai: "OPENAI_MODEL",

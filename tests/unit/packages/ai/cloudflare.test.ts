@@ -5,6 +5,8 @@ import { createPlanningCriteria, validatePlanning } from "@travel/types";
 import { classifyJobError } from "../../../../apps/server/src/modules/itinerary/journey/planning-job-error";
 import { malaysiaSingaporeRequest } from "../../fixtures/malaysia-singapore-request";
 
+const qwenModel = "@cf/qwen/qwen3.8-27b";
+
 afterEach(() => vi.useRealTimers());
 
 describe("Cloudflare AI provider", () => {
@@ -19,9 +21,74 @@ describe("Cloudflare AI provider", () => {
     });
     expect(run.mock.calls[0][1]).toMatchObject({
       response_format: { type: "json_object" },
+      max_tokens: 2000,
       temperature: 0.2,
     });
   });
+  it("sends Qwen's schema envelope and records chat completion usage", async () => {
+    const content = '{"activities":{}}';
+    const usage = {
+      prompt_tokens: 120,
+      completion_tokens: 40,
+      total_tokens: 160,
+    };
+    const run = vi.fn().mockResolvedValue({
+      choices: [{ finish_reason: "stop", message: { content, refusal: null } }],
+      usage,
+    });
+    const provider = new CloudflareAIProvider({ run }, qwenModel);
+    const schema = {
+      type: "object",
+      properties: { activities: { type: "object" } },
+    };
+
+    await expect(
+      provider.fillDay("Fill the test day", "en", 3000, schema),
+    ).resolves.toEqual({ activities: {} });
+    expect(run.mock.calls[0]).toMatchObject([
+      qwenModel,
+      {
+        max_completion_tokens: 3000,
+        chat_template_kwargs: { enable_thinking: false },
+        response_format: {
+          type: "json_schema",
+          json_schema: { name: "travel_plan", schema },
+        },
+      },
+    ]);
+    expect(run.mock.calls[0][1]).not.toHaveProperty("max_tokens");
+    expect(provider.getUsage()).toMatchObject([
+      {
+        model: qwenModel,
+        input_tokens: 120,
+        output_tokens: 40,
+        total_tokens: 160,
+      },
+    ]);
+
+    await expect(
+      provider.supplementRaw("Fill test data", "en", schema),
+    ).resolves.toEqual({ response: content, usage });
+  });
+
+  it.each([
+    { finish_reason: "length", message: { content: '{"a":1}' } },
+    {
+      finish_reason: "stop",
+      message: { content: '{"a":1}', refusal: "declined" },
+    },
+  ])("rejects an incomplete or refused Qwen completion", async (choice) => {
+    const run = vi.fn().mockResolvedValue({ choices: [choice] });
+    const provider = new CloudflareAIProvider({ run }, qwenModel);
+    await expect(provider.translateTexts({ a: "test" }, "vi")).rejects.toThrow(
+      "Workers AI returned an empty response",
+    );
+    expect(run.mock.calls[0][1]).toMatchObject({
+      response_format: { type: "json_object" },
+    });
+    expect(provider.getUsage()).toMatchObject([{ outcome: "invalid_output" }]);
+  });
+
   it("propagates quota errors and rejects invalid model output", async () => {
     const run = vi
       .fn()
@@ -188,54 +255,75 @@ describe("cloud daily planning", () => {
       vi.unstubAllGlobals();
     }
   });
-  it("replays paid outline and day calls after a pre-dispatch interruption", async () => {
-    const run = binding();
-    const provider = new CloudflareAIProvider({ run });
-    const received = new Map<
-      string,
-      { fingerprint: string; response: unknown }
-    >();
-    let interrupt = true;
-    const runCall = async <T>(
-      key: string,
-      fingerprint: string,
-      work: (signal: AbortSignal) => Promise<T>,
-    ): Promise<T> => {
-      const saved = received.get(key);
-      if (saved) {
-        expect(fingerprint).toBe(saved.fingerprint);
-        return saved.response as T;
-      }
-      if (key === "003" && interrupt) {
-        interrupt = false;
-        throw new Error("worker interrupted before dispatch");
-      }
-      const response = await work(new AbortController().signal);
-      received.set(key, { fingerprint, response });
-      return response;
-    };
-    await expect(
-      provider.generateDetail(input, overview, [], { runCall }),
-    ).rejects.toThrow("worker interrupted before dispatch");
-    expect(run).toHaveBeenCalledTimes(2);
-    const replayProvider = new CloudflareAIProvider({ run });
-    const replayed = await replayProvider.generateDetail(input, overview, [], {
-      runCall,
-    });
-    expect(replayed.days).toHaveLength(7);
-    expect(run).toHaveBeenCalledTimes(8);
-    expect(replayProvider.getUsage()).toHaveLength(8);
-    expect([...received.keys()]).toEqual([
-      "001",
-      "002",
-      "003",
-      "004",
-      "005",
-      "006",
-      "007",
-      "008",
-    ]);
-  });
+  it.each(["llama", "qwen"])(
+    "replays paid outline and day calls for %s after a pre-dispatch interruption",
+    async (providerName) => {
+      const model = providerName === "qwen" ? qwenModel : undefined;
+      const legacyRun = binding();
+      const run = vi.fn(async (selectedModel, request) => {
+        if (!model) return legacyRun(selectedModel, request);
+        const { response, usage } = await legacyRun(selectedModel, {
+          ...request,
+          response_format: {
+            ...request.response_format,
+            json_schema: request.response_format.json_schema.schema,
+          },
+        });
+        return {
+          choices: [{
+            finish_reason: "stop",
+            message: { content: JSON.stringify(response) },
+          }],
+          usage,
+        };
+      });
+      const provider = new CloudflareAIProvider({ run }, model);
+      const received = new Map<
+        string,
+        { fingerprint: string; response: unknown }
+      >();
+      let interrupt = true;
+      const runCall = async <T>(
+        key: string,
+        fingerprint: string,
+        work: (signal: AbortSignal) => Promise<T>,
+      ): Promise<T> => {
+        const saved = received.get(key);
+        if (saved) {
+          expect(fingerprint).toBe(saved.fingerprint);
+          return saved.response as T;
+        }
+        if (key === "003" && interrupt) {
+          interrupt = false;
+          throw new Error("worker interrupted before dispatch");
+        }
+        const response = await work(new AbortController().signal);
+        received.set(key, { fingerprint, response });
+        return response;
+      };
+      await expect(
+        provider.generateDetail(input, overview, [], { runCall }),
+      ).rejects.toThrow("worker interrupted before dispatch");
+      expect(run).toHaveBeenCalledTimes(2);
+      const replayProvider = new CloudflareAIProvider({ run }, model);
+      const replayed = await replayProvider.generateDetail(input, overview, [], {
+        runCall,
+      });
+      expect(replayed.days).toHaveLength(7);
+      expect(run).toHaveBeenCalledTimes(8);
+      expect(replayProvider.getUsage()).toHaveLength(8);
+      expect([...received.keys()]).toEqual([
+        "001",
+        "002",
+        "003",
+        "004",
+        "005",
+        "006",
+        "007",
+        "008",
+      ]);
+    },
+  );
   it("keeps the departure city explicit and accepts additions to a sparse catalog", async () => {
     const run = binding();
     const provider = new CloudflareAIProvider({ run });
