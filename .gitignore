@@ -69,3 +69,5 @@ ui-captures
 .training-data/
 
 /apps/server/wrangler.generated.json
+
+/apps/mobile/demo-captures

@@ -3,6 +3,7 @@ import {
   Alert,
   ActivityIndicator,
   ImageBackground,
+  Linking,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -13,6 +14,9 @@ import {
   View,
 } from "react-native";
 import { useRouter } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { CoHorizonLogo } from "../brand/CoHorizonLogo";
+import { Ionicons } from "../Ionicons";
 import {
   AUTH_CONFIG_ERROR,
   isAuthConfigured,
@@ -56,20 +60,21 @@ type Props = {
   mode: Mode;
 };
 
-const HERO_IMAGE =
-  "https://lh3.googleusercontent.com/aida-public/AB6AXuCdxM22iiYu6SEv1R3mxYA0IYjf25vhtjSQe_VrlDEDWfsAaIDKtl0y8kM8rZQ1b8BW9RSomN5Twb5AwjdLfFjOO0YFkr29-MojDsCj3s9tDR-oCqsSIG_87yvLulqkbmP86RNLCdyoN-v8RobzQ1TzLPzQWGPr5iblSNMpNMJ4dSYHo8_S1h0dTHwMRQmxAM8THQ_9nH98PvzG3I-gVuy6z7U72C5rBcvLvKbpC177MKbK3uJJyAOFqOp27rUdKYhyj_R65_b5Y2E";
+const AUTH_HERO_BACKGROUND =
+  "https://images.unsplash.com/photo-1472396961693-142e6e269027?auto=format&fit=crop&w=1800&q=80";
 
 export function AuthMobileExperience({ mode }: Props) {
   const router = useRouter();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [resetFeedback, setResetFeedback] = useState<{ title: string; message: string; isError: boolean } | null>(null);
 
-  const title = mode === "signup" ? "Start Your Narrative" : "Welcome Back";
+  const title = mode === "signup" ? "Create an account" : "Welcome back";
   const subtitle = mode === "signup"
-    ? "Join the circle of modern explorers."
+    ? "Join CoHorizon to plan your next journey."
     : "Continue your journey planning.";
 
   const completeAuthFlow = async () => {
@@ -118,11 +123,7 @@ export function AuthMobileExperience({ mode }: Props) {
           return;
         }
 
-        Alert.alert(
-          "Account created",
-          "Check your email to confirm your account, then sign in.",
-        );
-        router.replace("/login");
+        router.replace({ pathname: "/verify-email", params: { email } });
       } else {
         const { error } = await signInWithEmail(email, password);
 
@@ -182,19 +183,44 @@ export function AuthMobileExperience({ mode }: Props) {
   };
 
   return (
+    <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
+    <ImageBackground
+      source={{ uri: AUTH_HERO_BACKGROUND }}
+      resizeMode="cover"
+      style={StyleSheet.absoluteFill}
+      accessibilityIgnoresInvertColors
+    />
+    <View pointerEvents="none" style={styles.scrim} />
     <KeyboardAvoidingView
-      style={styles.root}
+      style={styles.keyboardAvoiding}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <ImageBackground source={{ uri: HERO_IMAGE }} style={styles.hero}>
-          <View style={styles.heroOverlay} />
-          <Text style={styles.brand}>Horizon</Text>
-        </ImageBackground>
-
         <View style={styles.sheet}>
+          <CoHorizonLogo />
+          <View style={styles.tabs}>
+            {(["login", "signup"] as const).map((tab) => (
+              <Pressable key={tab} onPress={() => router.replace(tab === "login" ? "/login" : "/signup")}
+                testID={mode !== tab ? `mobile-auth-toggle-${mode}` : undefined}
+                accessibilityRole="button" accessibilityState={{ selected: mode === tab }}
+                style={[styles.tab, mode === tab && styles.activeTab]}>
+                <Text style={[styles.tabText, mode === tab && styles.activeTabText]}>{tab === "login" ? "Sign in" : "Sign up"}</Text>
+              </Pressable>
+            ))}
+          </View>
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.subtitle}>{subtitle}</Text>
+          {supportsGoogleAuth && (
+            <>
+              <Pressable style={styles.googleButton} onPress={onGoogle} disabled={submitting} testID={`mobile-auth-google-${mode}`}>
+                <Ionicons name="logo-google" size={20} color="#fff" />
+                <Text style={styles.primaryText}>Continue with Google</Text>
+              </Pressable>
+              <View style={styles.dividerRow}>
+                <View style={styles.divider} /><Text style={styles.dividerText}>OR EMAIL</Text><View style={styles.divider} />
+              </View>
+            </>
+          )}
 
           {mode === "signup" && (
             <>
@@ -228,15 +254,25 @@ export function AuthMobileExperience({ mode }: Props) {
           />
 
           <Text style={styles.label}>PASSWORD</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="••••••••"
-            placeholderTextColor={mobileTheme.colors.textMuted}
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-            testID="mobile-auth-password"
-          />
+          <View style={styles.passwordInputWrap}>
+            <TextInput
+              style={[styles.input, styles.passwordInput]}
+              placeholder="••••••••"
+              placeholderTextColor={mobileTheme.colors.textMuted}
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry={!showPassword}
+              testID="mobile-auth-password"
+            />
+            <Pressable
+              style={styles.passwordVisibility}
+              onPress={() => setShowPassword((visible) => !visible)}
+              accessibilityRole="button"
+              accessibilityLabel={showPassword ? "Hide password" : "Show password"}
+            >
+              <Ionicons name={showPassword ? "eye-off-outline" : "eye-outline"} size={20} color={mobileTheme.colors.textMuted} />
+            </Pressable>
+          </View>
 
           {mode === "login" && (
             <>
@@ -274,177 +310,59 @@ export function AuthMobileExperience({ mode }: Props) {
               </Text>
             )}
           </Pressable>
-
-          {supportsGoogleAuth && (
-            <>
-              <View style={styles.dividerRow}>
-                <View style={styles.divider} />
-                <Text style={styles.dividerText}>OR</Text>
-                <View style={styles.divider} />
-              </View>
-
-              <Pressable style={styles.secondaryButton} onPress={onGoogle} disabled={submitting} testID={`mobile-auth-google-${mode}`}>
-                <Text style={styles.secondaryText}>Continue with Google</Text>
+          <View style={styles.footer}>
+            {process.env.EXPO_PUBLIC_WEB_URL && (
+              <Pressable
+                accessibilityRole="link"
+                onPress={() => void Linking.openURL(`${process.env.EXPO_PUBLIC_WEB_URL}/privacy`).catch(() => {})}
+              >
+                <Text style={styles.footerLink}>Privacy</Text>
               </Pressable>
-            </>
-          )}
-
-          <Pressable
-            style={styles.toggleWrap}
-            onPress={() => router.replace(mode === "signup" ? "/login" : "/signup")}
-            testID={`mobile-auth-toggle-${mode}`}
-          >
-            <Text style={styles.toggleText}>
-              {mode === "signup" ? "Already have an account? " : "No account yet? "}
-              <Text style={styles.toggleLink}>{mode === "signup" ? "Log In" : "Sign Up"}</Text>
-            </Text>
-          </Pressable>
+            )}
+            <Pressable
+              accessibilityRole="link"
+              onPress={() => void Linking.openURL("mailto:travan.it.96@gmail.com").catch(() => {})}
+            >
+              <Text style={styles.footerLink}>Support</Text>
+            </Pressable>
+          </View>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: mobileTheme.colors.background },
-  scroll: { minHeight: "100%" },
-  hero: { height: 320, justifyContent: "flex-start" },
-  heroOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(25, 28, 29, 0.36)",
-  },
-  brand: {
-    marginTop: 48,
-    marginLeft: 24,
-    color: "#f8fafc",
-    fontSize: 22,
-    fontWeight: "700",
-    letterSpacing: 0.2,
-  },
-  sheet: {
-    marginTop: -24,
-    borderTopLeftRadius: 34,
-    borderTopRightRadius: 34,
-    backgroundColor: "rgba(248, 249, 250, 0.97)",
-    paddingHorizontal: 24,
-    paddingTop: 28,
-    paddingBottom: 30,
-    gap: 10,
-    minHeight: 620,
-  },
-  title: {
-    color: mobileTheme.colors.text,
-    fontSize: 34,
-    lineHeight: 40,
-    fontWeight: "800",
-    letterSpacing: -0.6,
-  },
-  subtitle: {
-    color: mobileTheme.colors.textMuted,
-    fontSize: 15,
-    marginBottom: 10,
-  },
-  label: {
-    color: mobileTheme.colors.primary,
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 1.1,
-    marginTop: 4,
-  },
-  input: {
-    backgroundColor: mobileTheme.colors.surfaceMuted,
-    borderRadius: mobileTheme.radius.sm,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-    fontSize: 15,
-    color: mobileTheme.colors.text,
-    borderWidth: 1,
-    borderColor: "#e4e9ee",
-  },
-  forgotWrap: {
-    alignItems: "flex-end",
-    marginTop: 2,
-  },
-  forgot: {
-    color: mobileTheme.colors.primary,
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  resetFeedback: {
-    borderRadius: mobileTheme.radius.sm,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    backgroundColor: "#e8f5ef",
-    borderWidth: 1,
-    borderColor: "#b7dfcb",
-  },
-  resetFeedbackError: {
-    backgroundColor: "#fff0ed",
-    borderColor: "#f1c6bc",
-  },
-  resetFeedbackTitle: {
-    color: mobileTheme.colors.text,
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  resetFeedbackMessage: {
-    color: mobileTheme.colors.textMuted,
-    fontSize: 13,
-    marginTop: 2,
-  },
-  primaryButton: {
-    marginTop: 8,
-    borderRadius: mobileTheme.radius.pill,
-    paddingVertical: 14,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: mobileTheme.colors.primaryStrong,
-  },
-  primaryText: {
-    color: mobileTheme.colors.onPrimary,
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  dividerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    marginVertical: 8,
-  },
-  divider: {
-    flex: 1,
-    height: 1,
-    backgroundColor: "#d6dde5",
-  },
-  dividerText: {
-    color: "#7c8794",
-    fontSize: 11,
-    letterSpacing: 1,
-    fontWeight: "700",
-  },
-  secondaryButton: {
-    borderRadius: mobileTheme.radius.pill,
-    paddingVertical: 13,
-    alignItems: "center",
-    backgroundColor: mobileTheme.colors.surface,
-    borderWidth: 1,
-    borderColor: "#dbe3eb",
-  },
-  secondaryText: {
-    color: mobileTheme.colors.text,
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  toggleWrap: {
-    alignItems: "center",
-    marginTop: 8,
-  },
-  toggleText: {
-    color: mobileTheme.colors.textMuted,
-    fontSize: 13,
-  },
-  toggleLink: {
-    color: mobileTheme.colors.primary,
-    fontWeight: "700",
-  },
+  root: { flex: 1, backgroundColor: mobileTheme.colors.surface, overflow: "hidden" },
+  keyboardAvoiding: { flex: 1, backgroundColor: "transparent" },
+  scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0, 93, 144, 0.18)" },
+  scroll: { flexGrow: 1, justifyContent: "center" },
+  sheet: { width: "100%", maxWidth: 520, alignSelf: "center", padding: 24, paddingTop: 48, paddingBottom: 32, gap: 12, borderRadius: 16, backgroundColor: "rgba(253, 252, 252, 0.92)" },
+  tabs: { flexDirection: "row", alignSelf: "flex-start", backgroundColor: mobileTheme.colors.surfaceMuted, padding: 4, borderRadius: 999, marginTop: 18, marginBottom: 12 },
+  tab: { paddingHorizontal: 24, paddingVertical: 10, borderRadius: 999 },
+  activeTab: { backgroundColor: mobileTheme.colors.surface, shadowColor: "#005d90", shadowOpacity: 0.08, shadowRadius: 3, elevation: 1 },
+  tabText: { fontSize: 14, fontWeight: "600", color: mobileTheme.colors.textMuted },
+  activeTabText: { color: mobileTheme.colors.text },
+  title: { color: mobileTheme.colors.text, fontSize: 32, lineHeight: 39, fontWeight: "800", letterSpacing: -0.8 },
+  subtitle: { color: mobileTheme.colors.textMuted, fontSize: 16, marginBottom: 8 },
+  label: { color: mobileTheme.colors.textMuted, fontSize: 12, fontWeight: "700", letterSpacing: 1.2, marginLeft: 4 },
+  input: { backgroundColor: mobileTheme.colors.surfaceHigh, borderRadius: 12, paddingHorizontal: 16, minHeight: 54, fontSize: 16, color: mobileTheme.colors.text },
+  passwordInputWrap: { position: "relative", justifyContent: "center" },
+  passwordInput: { paddingRight: 54 },
+  passwordVisibility: { position: "absolute", right: 16, minWidth: 30, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  forgotWrap: { alignItems: "flex-end" },
+  forgot: { color: mobileTheme.colors.primary, fontSize: 14, fontWeight: "600" },
+  resetFeedback: { borderRadius: 12, padding: 12, backgroundColor: "#e8f5ef" },
+  resetFeedbackError: { backgroundColor: "#fff0ed" },
+  resetFeedbackTitle: { color: mobileTheme.colors.text, fontSize: 14, fontWeight: "700" },
+  resetFeedbackMessage: { color: mobileTheme.colors.textMuted, fontSize: 14, marginTop: 2 },
+  primaryButton: { marginTop: 8, borderRadius: 999, minHeight: 54, alignItems: "center", justifyContent: "center", backgroundColor: mobileTheme.colors.text },
+  googleButton: { borderRadius: 999, minHeight: 54, flexDirection: "row", gap: 10, alignItems: "center", justifyContent: "center", backgroundColor: mobileTheme.colors.primary },
+  primaryText: { color: mobileTheme.colors.onPrimary, fontSize: 16, fontWeight: "700" },
+  footer: { flexDirection: "row", justifyContent: "center", gap: 24, marginTop: 16, paddingTop: 10 },
+  footerLink: { color: mobileTheme.colors.textMuted, fontSize: 12, fontWeight: "500" },
+  dividerRow: { flexDirection: "row", alignItems: "center", gap: 12, marginVertical: 6 },
+  divider: { flex: 1, height: 1, backgroundColor: mobileTheme.colors.outline },
+  dividerText: { color: mobileTheme.colors.textMuted, fontSize: 11, letterSpacing: 1.5, fontWeight: "700" },
 });
