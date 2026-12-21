@@ -1,4 +1,5 @@
 import * as SecureStore from "expo-secure-store";
+import * as Linking from "expo-linking";
 import { Platform } from "react-native";
 import type {
   MockAuthCallback,
@@ -33,6 +34,7 @@ export const AUTH_CONFIG_ERROR =
 
 export const supportsGoogleAuth =
   AUTH_PROVIDER === "supabase" || AUTH_PROVIDER === "mock";
+export const supportsEmailVerificationResend = AUTH_PROVIDER === "supabase";
 
 const LOCAL_SESSION_KEY = "horizon.mobile.local.session";
 let browserSessionValue: string | null = null;
@@ -257,6 +259,22 @@ export async function signInWithEmail(email: string, password: string) {
     return localSignIn("/api/auth/session", { email, password });
   }
   return requireSupabase().auth.signInWithPassword({ email, password });
+}
+
+export async function resendSignupVerification(email: string) {
+  if (AUTH_PROVIDER !== "supabase") {
+    throw new Error("Email verification resend is unavailable with this auth provider.");
+  }
+  const client = requireSupabase();
+  if (!("resend" in client.auth)) {
+    throw new Error("Email verification resend is unavailable with this auth provider.");
+  }
+  const { error } = await client.auth.resend({
+    type: "signup",
+    email: email.trim(),
+    options: { emailRedirectTo: Linking.createURL("/login") },
+  });
+  if (error) throw error;
 }
 
 export async function signOut() {

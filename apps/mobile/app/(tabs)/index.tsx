@@ -1,224 +1,112 @@
-import {
-  Alert,
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  TextInput,
-} from "react-native";
+import { useMemo, useState } from "react";
+import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useRouter } from "expo-router";
-import { useState } from "react";
-import {
-  TRIP_STYLES,
-  buildGenerateRequest,
-  createManualCity,
-  type TripStyleKey,
-} from "@travel/types";
+import { usePopularCities } from "@travel/hooks";
+import { Ionicons } from "../../components/Ionicons";
+import { MOBILE_API_BASE_URL } from "../../lib/api";
 import { mobileTheme } from "../../lib/theme";
-import { AUTH_CONFIG_ERROR, getAuthSession } from "../../lib/auth-provider";
-import { savePendingSearchIntent } from "../../lib/pending-search-intent";
 
-export default function HomeScreen() {
+const fallbackColors = [
+  mobileTheme.colors.primary,
+  mobileTheme.colors.tertiary,
+  mobileTheme.colors.secondary,
+  mobileTheme.colors.primaryContainer,
+];
+
+export default function ExploreScreen() {
   const router = useRouter();
-  const [cityQuery, setCityQuery] = useState("");
-  const [selectedStyle, setSelectedStyle] = useState<TripStyleKey>("mid_range");
+  const [query, setQuery] = useState("");
+  const { cities, loading, error, getDisplayName } = usePopularCities(MOBILE_API_BASE_URL);
+  const filtered = useMemo(() => {
+    const search = query.trim().toLowerCase();
+    return search ? cities.filter(city => `${getDisplayName(city)} ${city.country} ${city.slug}`.toLowerCase().includes(search)) : cities;
+  }, [cities, getDisplayName, query]);
 
-  const handlePlanPress = async () => {
-    let sessionToken: string | null = null;
-
-    try {
-      const session = await getAuthSession();
-      sessionToken = session?.access_token ?? null;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Unknown error";
-      Alert.alert("Sign-in error", `${AUTH_CONFIG_ERROR} ${message}`);
-      return;
-    }
-
-    if (!sessionToken) {
-      const trimmedCityQuery = cityQuery.trim();
-
-      if (!trimmedCityQuery) {
-        router.push("/login");
-        return;
-      }
-
-      const cities = [createManualCity(trimmedCityQuery)];
-
-      try {
-        await savePendingSearchIntent(
-          buildGenerateRequest({
-            cities,
-            num_days: 5,
-            budget: undefined,
-            currency: "USD",
-            trip_style: selectedStyle,
-            num_travelers: 2,
-            locale: "en",
-          })
-        );
-      } catch (err) {
-        console.error("Failed to save pending search intent:", err);
-        Alert.alert("Something went wrong", "Could not save your search. Please try again.");
-        return;
-      }
-
-      router.push("/login");
-      return;
-    }
-
-    router.push({
-      pathname: "/plan",
-      params: {
-        initialCityQuery: cityQuery.trim(),
-        initialStyle: selectedStyle,
-      },
-    });
-  };
+  function openPlan(city?: string) {
+    router.push({ pathname: "/plan", params: city ? { initialCityQuery: city } : {} });
+  }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {/* Hero */}
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <View style={styles.hero}>
-        <Text style={styles.heroTitle}>Where to next? ✈️</Text>
-        <Text style={styles.heroSub}>
-          AI-powered itineraries tailored to your style and budget.
-        </Text>
+        <Text style={styles.eyebrow}>EXPLORE WITH COHORIZON</Text>
+        <Text style={styles.title}>Find your next <Text style={styles.accent}>starting point.</Text></Text>
+        <Text style={styles.description}>Browse AI-curated destinations, choose one that fits your mood, then adjust days, budget, travel style, and travelers in Plan.</Text>
       </View>
-
-      {/* Quick plan card */}
-      <View style={styles.card}>
-        <Text style={styles.sectionLabel}>Destination</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="Search city…"
-          placeholderTextColor="#9ca3af"
-          value={cityQuery}
-          onChangeText={setCityQuery}
-          returnKeyType="search"
-        />
-
-        <Text style={[styles.sectionLabel, { marginTop: 16 }]}>Trip style</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.styleScroll}>
-          {TRIP_STYLES.map((s) => (
-            <TouchableOpacity
-              key={s.key}
-              onPress={() => setSelectedStyle(s.key)}
-              style={[
-                styles.styleChip,
-                selectedStyle === s.key && styles.styleChipActive,
-              ]}
-            >
-              <Text style={styles.styleEmoji}>{s.emoji}</Text>
-              <Text
-                style={[
-                  styles.styleLabel,
-                  selectedStyle === s.key && styles.styleLabelActive,
-                ]}
-              >
-                {s.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-
-        <TouchableOpacity
-          style={styles.planButton}
-          onPress={() => {
-            void handlePlanPress();
-          }}
-          activeOpacity={0.85}
-        >
-          <Text style={styles.planButtonText}>Plan my trip →</Text>
-        </TouchableOpacity>
+      <View style={styles.searchPanel}>
+        <Text style={styles.panelTitle}>AI-curated destination ideas</Text>
+        <Text style={styles.panelSub}>Start with a suggestion. Your final itinerary stays fully editable.</Text>
+        <View style={styles.search}>
+          <Ionicons name="search" size={22} color={mobileTheme.colors.primary} />
+          <TextInput accessibilityLabel="Search destinations" placeholder="Search destination or country" placeholderTextColor={mobileTheme.colors.textMuted} value={query} onChangeText={setQuery} style={styles.input} />
+        </View>
       </View>
-
-      {/* Features grid */}
-      <View style={styles.grid}>
-        {FEATURES.map((f) => (
-          <View key={f.title} style={styles.featureCard}>
-            <Text style={styles.featureEmoji}>{f.emoji}</Text>
-            <Text style={styles.featureTitle}>{f.title}</Text>
-            <Text style={styles.featureDesc}>{f.desc}</Text>
+      {loading ? (
+        <View accessibilityLabel="Loading destinations" accessibilityLiveRegion="polite">
+          {[0, 1, 2].map((item) => <View key={item} style={styles.skeletonCard} />)}
+        </View>
+      ) : error ? (
+        <View style={styles.errorNotice}>
+          <Text style={styles.errorText}>We could not load destinations right now. You can still start a custom plan.</Text>
+          <Pressable onPress={() => openPlan()} accessibilityRole="button"><Text style={styles.errorLink}>Open Plan</Text></Pressable>
+        </View>
+      ) : filtered.length === 0 ? (
+        <View style={styles.notice}>
+          <Text style={styles.panelTitle}>No destinations found</Text>
+          <Text style={styles.panelSub}>Try another city or build a custom plan.</Text>
+          <Pressable onPress={() => openPlan(query.trim() || undefined)} style={styles.button} accessibilityRole="button"><Text style={styles.buttonText}>Open Plan</Text></Pressable>
+        </View>
+      ) : filtered.map((city, index) => (
+        <View key={city.slug} style={styles.card}>
+          <View style={[styles.cover, { backgroundColor: fallbackColors[index % fallbackColors.length] }]}>
+            {city.cover_image ? <Image source={{ uri: city.cover_image }} style={StyleSheet.absoluteFillObject} resizeMode="cover" /> : <Ionicons name="earth-outline" size={100} color="rgba(255,255,255,0.3)" />}
+            <View pointerEvents="none" style={styles.coverShade} />
+            {city.popular && <Text style={styles.pick}>AI PICK</Text>}
+            <View style={styles.coverCaption}>
+              <Text style={styles.city}>{getDisplayName(city)}</Text>
+              <Text style={styles.country}>{city.country}</Text>
+            </View>
           </View>
-        ))}
-      </View>
+          <View style={styles.cardFooter}>
+            <View style={styles.footerText}>
+              <Text style={styles.panelTitle}>Make it yours</Text>
+              <Text style={styles.panelSub}>Tune the plan before generating.</Text>
+            </View>
+            <Pressable onPress={() => openPlan(getDisplayName(city))} style={styles.button} accessibilityRole="button"><Text style={styles.buttonText}>Customize</Text></Pressable>
+          </View>
+        </View>
+      ))}
     </ScrollView>
   );
 }
 
-const FEATURES = [
-  { emoji: "🗓️", title: "Day-by-day plan", desc: "Structured activities for every day" },
-  { emoji: "💳", title: "Budget tracker", desc: "Never overspend with real-time breakdowns" },
-  { emoji: "🚆", title: "Transport", desc: "Trains, buses, flights compared" },
-  { emoji: "🌅", title: "Golden moments", desc: "Sunrise & sunset hints in your schedule" },
-];
-
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: mobileTheme.colors.background },
-  content: { padding: 16, paddingBottom: 40, gap: 16 },
-  hero: { paddingVertical: 24 },
-  heroTitle: { fontSize: 28, fontWeight: "700", color: mobileTheme.colors.text, marginBottom: 6 },
-  heroSub: { fontSize: 15, color: mobileTheme.colors.textMuted, lineHeight: 22 },
-  card: {
-    backgroundColor: mobileTheme.colors.surface,
-    borderRadius: mobileTheme.radius.md,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: mobileTheme.colors.outline,
-    shadowColor: "#000",
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
-  },
-  sectionLabel: { fontSize: 12, fontWeight: "600", color: mobileTheme.colors.textMuted, textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 8 },
-  input: {
-    borderWidth: 1,
-    borderColor: mobileTheme.colors.outline,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 15,
-    color: mobileTheme.colors.text,
-    backgroundColor: mobileTheme.colors.background,
-  },
-  styleScroll: { marginHorizontal: -4 },
-  styleChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: mobileTheme.colors.surfaceMuted,
-    borderRadius: 20,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    marginHorizontal: 4,
-    borderWidth: 1,
-    borderColor: mobileTheme.colors.outline,
-  },
-  styleChipActive: { backgroundColor: "#d9ecff", borderColor: mobileTheme.colors.primary },
-  styleEmoji: { fontSize: 14 },
-  styleLabel: { fontSize: 13, color: mobileTheme.colors.textMuted },
-  styleLabelActive: { color: mobileTheme.colors.primary, fontWeight: "600" },
-  planButton: {
-    marginTop: 20,
-    backgroundColor: mobileTheme.colors.primaryStrong,
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: "center",
-  },
-  planButtonText: { color: "#fff", fontSize: 16, fontWeight: "700" },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
-  featureCard: {
-    width: "47.5%",
-    backgroundColor: mobileTheme.colors.surface,
-    borderRadius: 12,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: mobileTheme.colors.outline,
-    gap: 4,
-  },
-  featureEmoji: { fontSize: 24 },
-  featureTitle: { fontSize: 14, fontWeight: "600", color: mobileTheme.colors.text },
-  featureDesc: { fontSize: 12, color: mobileTheme.colors.textMuted, lineHeight: 18 },
+  screen: { flex: 1, backgroundColor: mobileTheme.colors.background },
+  content: { paddingHorizontal: 20, paddingTop: 22, paddingBottom: 140, gap: 20 },
+  hero: { gap: 10 },
+  eyebrow: { fontSize: 12, fontWeight: "700", letterSpacing: 2.5, color: mobileTheme.colors.primary },
+  title: { fontSize: 36, lineHeight: 40, letterSpacing: -1.8, fontWeight: "800", color: mobileTheme.colors.text },
+  accent: { color: mobileTheme.colors.primary },
+  description: { fontSize: 16, lineHeight: 25, color: mobileTheme.colors.textMuted },
+  searchPanel: { backgroundColor: mobileTheme.colors.surfaceMuted, borderWidth: 1, borderColor: mobileTheme.colors.outlineSoft, borderRadius: 22, padding: 16, gap: 7 },
+  panelTitle: { fontSize: 17, fontWeight: "700", color: mobileTheme.colors.text },
+  panelSub: { fontSize: 13, lineHeight: 19, color: mobileTheme.colors.textMuted },
+  search: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: mobileTheme.colors.background, borderWidth: 1, borderColor: mobileTheme.colors.outlineMedium, borderRadius: 999, paddingHorizontal: 14, marginTop: 7 },
+  input: { flex: 1, minHeight: 48, fontSize: 14, color: mobileTheme.colors.text },
+  notice: { backgroundColor: mobileTheme.colors.surface, borderWidth: 1, borderColor: mobileTheme.colors.outlineMedium, borderRadius: 16, padding: 20, gap: 10 },
+  skeletonCard: { height: 280, marginTop: 20, borderRadius: 16, backgroundColor: mobileTheme.colors.surfaceHigh },
+  errorNotice: { backgroundColor: mobileTheme.colors.errorContainer + "66", borderWidth: 1, borderColor: mobileTheme.colors.danger + "4D", borderRadius: 16, padding: 20, gap: 10 },
+  errorText: { fontSize: 14, lineHeight: 21, color: mobileTheme.colors.danger },
+  errorLink: { fontSize: 14, fontWeight: "700", color: mobileTheme.colors.danger, textDecorationLine: "underline" },
+  card: { borderRadius: 16, borderWidth: 1, borderColor: mobileTheme.colors.outlineSoft, backgroundColor: mobileTheme.colors.surface, overflow: "hidden" },
+  cover: { height: 192, alignItems: "center", justifyContent: "center" },
+  coverShade: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(25,28,29,0.3)" },
+  pick: { position: "absolute", top: 12, left: 12, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: "#ffdbc9", color: "#763300", fontSize: 10, fontWeight: "800", letterSpacing: 1 },
+  coverCaption: { position: "absolute", bottom: 12, left: 16, right: 16 },
+  city: { color: "#ffffff", fontSize: 24, fontWeight: "700", textShadowColor: "#333333", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  country: { color: "#ffffff", fontSize: 14, textShadowColor: "#333333", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  cardFooter: { flexDirection: "row", alignItems: "center", gap: 10, padding: 16 },
+  footerText: { flex: 1, gap: 3 },
+  button: { alignSelf: "flex-start", borderRadius: 999, backgroundColor: mobileTheme.colors.primary, paddingHorizontal: 16, paddingVertical: 12 },
+  buttonText: { color: mobileTheme.colors.onPrimary, fontSize: 14, fontWeight: "700" },
 });
