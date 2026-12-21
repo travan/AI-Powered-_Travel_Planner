@@ -1,4 +1,4 @@
-import { View, Text, StyleSheet, TouchableOpacity, Alert, Image, ActivityIndicator } from "react-native";
+import { View, Text, StyleSheet, TouchableOpacity, Alert, Image, ActivityIndicator, ScrollView } from "react-native";
 import { Ionicons } from "../../components/Ionicons";
 import { useEffect, useState } from "react";
 import { useRouter } from "expo-router";
@@ -70,7 +70,9 @@ export default function ProfileScreen() {
 
   if (!user) {
     return (
-      <View style={styles.container}>
+      <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+        <View style={styles.container}>
+        <Text style={styles.eyebrow}>PROFILE</Text>
         <Ionicons name="person-circle-outline" size={72} color="#c9d3de" />
         <Text style={styles.title} testID="mobile-profile-state">
           {isAuthConfigured ? "Not signed in" : "Auth unavailable"}
@@ -108,7 +110,8 @@ export default function ProfileScreen() {
             <Text style={styles.secondaryBtnText}>Continue with Google</Text>
           </TouchableOpacity>
         )}
-      </View>
+        </View>
+      </ScrollView>
     );
   }
 
@@ -118,7 +121,9 @@ export default function ProfileScreen() {
     ?? "Traveler";
 
   return (
-    <View style={styles.container}>
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      <View style={styles.container}>
+      <Text style={styles.eyebrow}>PROFILE</Text>
       {avatarUrl ? (
         <Image
           source={{ uri: avatarUrl }}
@@ -139,23 +144,28 @@ export default function ProfileScreen() {
       >
         <Text style={styles.btnText}>Sign out</Text>
       </TouchableOpacity>
-    </View>
+      </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: mobileTheme.colors.background },
+  content: { padding: 20, paddingBottom: 140 },
   container: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 32,
+    alignItems: "flex-start",
+    padding: 24,
     gap: 12,
-    backgroundColor: mobileTheme.colors.background,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: mobileTheme.colors.outline,
+    backgroundColor: mobileTheme.colors.surface,
   },
-  title: { fontSize: 20, fontWeight: "700", color: mobileTheme.colors.text },
-  sub: { fontSize: 14, color: mobileTheme.colors.textMuted, textAlign: "center" },
-  btn: { marginTop: 8, paddingHorizontal: 28, paddingVertical: 14, borderRadius: mobileTheme.radius.md },
-  primaryBtn: { backgroundColor: mobileTheme.colors.primaryStrong },
+  eyebrow: { fontSize: 12, fontWeight: "700", letterSpacing: 2, color: mobileTheme.colors.primary },
+  title: { fontSize: 32, fontWeight: "800", letterSpacing: -1, color: mobileTheme.colors.text },
+  sub: { fontSize: 15, lineHeight: 22, color: mobileTheme.colors.textMuted },
+  btn: { marginTop: 8, paddingHorizontal: 28, paddingVertical: 14, borderRadius: 999 },
+  primaryBtn: { backgroundColor: mobileTheme.colors.primary },
   secondaryBtn: {
     backgroundColor: mobileTheme.colors.surface,
     borderColor: mobileTheme.colors.outline,
