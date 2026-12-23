@@ -6,17 +6,14 @@ const MOCK_API_PORT = process.env.E2E_MOCK_API_PORT ?? "3301";
 const MOCK_API_URL = `http://127.0.0.1:${MOCK_API_PORT}`;
 const WEB_PORT = process.env.E2E_WEB_PORT ?? "3200";
 const WEB_URL = `http://127.0.0.1:${WEB_PORT}`;
-const MOBILE_PORT = process.env.E2E_MOBILE_PORT ?? "8281";
-const MOBILE_URL = `http://127.0.0.1:${MOBILE_PORT}`;
 const SKIP_AUTH_CONTRACTS = process.env.SKIP_AUTH_CONTRACTS === "true";
 const REUSE_E2E_SERVERS = process.env.E2E_REUSE_SERVERS === "true";
 const E2E_TARGET = process.env.E2E_TARGET ?? "all";
 const RUN_WEB = E2E_TARGET === "all" || E2E_TARGET === "web";
-const RUN_MOBILE = E2E_TARGET === "all" || E2E_TARGET === "mobile";
 
-if (!["all", "web", "mobile"].includes(E2E_TARGET)) {
+if (!["all", "web"].includes(E2E_TARGET)) {
   throw new Error(
-    `Unsupported E2E_TARGET "${E2E_TARGET}". Use all, web, or mobile.`,
+    `Unsupported Playwright E2E_TARGET "${E2E_TARGET}". Use all or web; native Flutter mobile tests use flutter test integration_test.`,
   );
 }
 
@@ -77,29 +74,6 @@ export default defineConfig({
           },
         ]
       : []),
-    ...(RUN_MOBILE
-      ? [
-          {
-            command: `./node_modules/.bin/expo start --web --port ${MOBILE_PORT}`,
-            cwd: path.join(ROOT, "apps/mobile"),
-            url: MOBILE_URL,
-            reuseExistingServer: REUSE_E2E_SERVERS,
-            env: {
-              ...process.env,
-              CI: "1",
-              NODE_ENV: "development",
-              EXPO_NO_TELEMETRY: "1",
-              EXPO_ROUTER_APP_ROOT: "app",
-              EXPO_PUBLIC_API_URL: MOCK_API_URL,
-              EXPO_PUBLIC_ENABLE_MOCK_AUTH: "true",
-              EXPO_PUBLIC_WEB_URL: WEB_URL,
-            },
-            stdout: "pipe" as const,
-            stderr: "pipe" as const,
-            timeout: 180_000,
-          },
-        ]
-      : []),
   ],
   projects: [
     ...(RUN_WEB
@@ -149,31 +123,6 @@ export default defineConfig({
             use: {
               ...devices["Pixel 5"],
               baseURL: WEB_URL,
-            },
-          },
-        ]
-      : []),
-    ...(RUN_MOBILE
-      ? [
-          {
-            name: "mobile-web",
-            testMatch: SKIP_AUTH_CONTRACTS
-              ? [
-                  "**/mobile-web.contract.spec.ts",
-                  "**/mobile-web.full-flow.spec.ts",
-                  "**/mobile-web.full-flow.screenshots.spec.ts",
-                  "**/mobile-web.trips.spec.ts",
-                ]
-              : [
-                  "**/mobile-web.contract.spec.ts",
-                  "**/mobile-web.auth.contract.spec.ts",
-                  "**/mobile-web.full-flow.spec.ts",
-                  "**/mobile-web.full-flow.screenshots.spec.ts",
-                  "**/mobile-web.trips.spec.ts",
-                ],
-            use: {
-              ...devices["Pixel 5"],
-              baseURL: MOBILE_URL,
             },
           },
         ]

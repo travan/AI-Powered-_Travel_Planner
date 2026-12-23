@@ -28,23 +28,7 @@ export default defineConfig({
       "@travel/types": path.resolve(__dirname, "packages/types/src/index.ts"),
       "@supabase/supabase-js": path.resolve(
         __dirname,
-        "apps/mobile/node_modules/@supabase/supabase-js",
-      ),
-      "expo-linking": path.resolve(
-        __dirname,
-        "apps/mobile/node_modules/expo-linking",
-      ),
-      "react-native": path.resolve(
-        __dirname,
-        "apps/mobile/node_modules/react-native/index.js",
-      ),
-      "expo-secure-store": path.resolve(
-        __dirname,
-        "apps/mobile/node_modules/expo-secure-store",
-      ),
-      "expo-web-browser": path.resolve(
-        __dirname,
-        "apps/mobile/node_modules/expo-web-browser",
+        "apps/server/node_modules/@supabase/supabase-js",
       ),
       axios: path.resolve(__dirname, "packages/scrapers/node_modules/axios"),
       react: path.resolve(__dirname, "apps/web/node_modules/react"),
@@ -75,7 +59,6 @@ export default defineConfig({
         "packages/ui/src/**/*.{ts,tsx}",
         "apps/web/lib/**/*.ts",
         "apps/web/hooks/**/*.ts",
-        "apps/mobile/lib/**/*.ts",
       ],
       exclude: [
         "node_modules/**",
@@ -92,7 +75,6 @@ export default defineConfig({
         "packages/ai/src/prompts/**",
         "packages/ai/src/provider.ts",
         "packages/scrapers/src/{astro,booking,social,tickets,transport}.ts",
-        "apps/mobile/lib/supabase.ts",
         "apps/web/lib/supabase/**",
         "**/*.d.ts",
         "**/*.config.*",

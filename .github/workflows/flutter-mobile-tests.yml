@@ -1,0 +1,74 @@
+name: Flutter Mobile Tests
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  flutter-unit:
+    name: Flutter analyze and unit/widget tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+          cache-key: flutter-${{ runner.os }}-${{ hashFiles('apps/mobile/pubspec.lock') }}
+      - name: Resolve Flutter dependencies
+        run: flutter pub get --enforce-lockfile
+      - name: Analyze Flutter app
+        run: flutter analyze --fatal-infos
+      - name: Run Flutter unit and widget tests
+        run: flutter test --reporter expanded
+      - name: Build Android release APK
+        run: flutter build apk --release --dart-define=API_BASE_URL=https://api.example.invalid
+
+  flutter-integration:
+    name: Flutter native Android integration tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+          cache-key: flutter-${{ runner.os }}-${{ hashFiles('apps/mobile/pubspec.lock') }}
+      - name: Resolve Flutter dependencies
+        run: flutter pub get --enforce-lockfile
+      - name: Start deterministic mock API
+        working-directory: .
+        env:
+          PORT: "3301"
+        run: |
+          nohup node ./e2e/mock-api-server.mjs >/tmp/flutter-mobile-api.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3301/health >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/flutter-mobile-api.log
+          exit 1
+      - name: Run app-level flow on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          working-directory: apps/mobile
+          script: flutter test integration_test/mobile_smoke_test.dart -d emulator-5554 --dart-define=API_BASE_URL=http://10.0.2.2:3301 --reporter expanded

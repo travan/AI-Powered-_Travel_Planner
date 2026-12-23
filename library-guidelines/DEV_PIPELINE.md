@@ -1,6 +1,6 @@
 # Development and CI Pipeline
 
-Last verified against the repository: 2026-07-27.
+Last verified against the repository: 2026-12-23.
 
 ## Repository layout
 
@@ -8,7 +8,7 @@ Last verified against the repository: 2026-07-27.
 apps/
   server/   NestJS 11 + Express 5 API and optional unified Next host
   web/      Next.js 15 + React 19
-  mobile/   Expo 53 + Expo Router 5 + React Native 0.79
+  mobile/   Flutter Android/iOS app
 packages/
   ai/ config/ hooks/ scrapers/ types/ ui/
 e2e/
@@ -18,14 +18,16 @@ library-guidelines/
 deploy/
 ```
 
-Only `apps/server`, `apps/web`, `apps/mobile`, and `packages/*` are pnpm
-workspaces. Treat `apps/api` as legacy scripts/reference, not as the active API
-application.
+Only `apps/server`, `apps/web`, and `packages/*` are pnpm workspaces. `apps/mobile`
+is a standalone Flutter project. The previous Expo source is archived in
+`apps/mobile-react-native.zip`. Treat `apps/api` as legacy scripts/reference, not
+as the active API application.
 
 ## Prerequisites
 
 - Node.js 22.x
 - pnpm 10.15.0 through Corepack
+- Flutter stable (see `apps/mobile/pubspec.yaml` for the minimum version)
 - PostgreSQL and MongoDB for the real server
 - Chromium only when running Playwright
 
@@ -42,16 +44,20 @@ Run all workspace development tasks:
 pnpm dev
 ```
 
-Or start the main apps separately:
+Or start the web and API separately:
 
 ```bash
 pnpm dev:server
 pnpm --dir apps/web dev
-pnpm --dir apps/mobile dev
 ```
 
-The normal local endpoints are server `3001`, web `3000`, and Expo’s selected
-development port.
+The normal local endpoints are server `3001` and web `3000`. Start Flutter with
+`cd apps/mobile && flutter run --dart-define=API_BASE_URL=http://10.0.2.2:3001`.
+Flutter quality checks are `pnpm test:flutter:analyze` and
+`pnpm test:flutter:unit`. Native integration E2E is
+`pnpm test:e2e:mobile`; it uses a deterministic mock API and a connected simulator
+or emulator. Set `FLUTTER_E2E_API_URL=http://10.0.2.2:3301` on Android emulator;
+iOS Simulator uses `127.0.0.1:3301`.
 
 The default web auth provider is local. Supabase is not required to compile or
 run the web app.
@@ -66,6 +72,9 @@ pnpm type-check
 pnpm test:coverage
 pnpm test:e2e
 pnpm build:unified
+pnpm test:flutter:analyze
+pnpm test:flutter:unit
+pnpm test:e2e:mobile
 ```
 
 Useful focused commands:
@@ -84,17 +93,16 @@ deployment gate for the actual server + web production artifact.
 
 ## E2E isolation
 
-Playwright starts three isolated processes from `playwright.config.ts`:
+Playwright starts the mock API and Next web server from `playwright.config.ts`:
 
 | Process | Default URL |
 | --- | --- |
 | Mock API | `http://127.0.0.1:3301` |
 | Next web | `http://127.0.0.1:3200` |
-| Expo web | `http://127.0.0.1:8281` |
 
-The web and mobile clients use mock auth and the in-memory mock API. Therefore
-standard E2E does not depend on PostgreSQL, MongoDB, Supabase, or paid AI
-providers. Tests that mutate shared fixtures run with one worker.
+Web Playwright and native Flutter integration tests use the in-memory mock API.
+They do not depend on PostgreSQL, MongoDB, Supabase, or paid AI providers. Tests
+that mutate shared fixtures run with one worker.
 
 Legacy Supabase demo seeding is skipped unless all of the following are true:
 
@@ -119,7 +127,9 @@ Pull requests and protected branches should block on:
 5. `pnpm build:unified`;
 6. successful artifact packaging.
 
-Test generation must not mutate source during CI. Tests are committed reviewable
+Flutter CI additionally runs `flutter analyze --fatal-infos`, `flutter test`, an
+Android release APK compile check, and the native integration smoke test. Test
+generation must not mutate source during CI. Tests are committed reviewable
 assets, not generated from a list of changed files at runtime.
 
 ## Change routing
@@ -133,8 +143,9 @@ CI path filters must include:
 - deployment files and workflows
 - `library-guidelines/**`
 
-Filtering only `apps/**/src/**` is incorrect because Next and Expo route code
-lives under `app/`, and much web behavior lives under `components/` and `lib/`.
+Filtering only `apps/**/src/**` is incorrect because Next route code lives under
+`app/`, and much web behavior lives under `components/` and `lib/`; Flutter code
+and native platform configuration also live outside `src/`.
 
 ## Environment rules
 
@@ -144,7 +155,7 @@ lives under `app/`, and much web behavior lives under `components/` and `lib/`.
 - Keep production credentials in runner/deployment secret stores.
 - Use `AI_PROVIDER=mock` for deterministic CI.
 - Keep `AUTH_PROVIDER` and `NEXT_PUBLIC_AUTH_PROVIDER` aligned.
-- Set `EXPO_PUBLIC_ENABLE_MOCK_AUTH=true` only in isolated test environments.
+- Keep Flutter integration tests on the deterministic local mock API.
 
 ## Failure triage
 

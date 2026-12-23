@@ -1,7 +1,6 @@
 packages:
   - apps/server
   - apps/web
-  - apps/mobile
   - packages/*
 
 overrides:
@@ -44,5 +43,3 @@ overrides:
   ws@>=8.0.0 <8.21.0: 8.21.0
 
 patchedDependencies:
-  decode-uri-component@0.5.1: patches/decode-uri-component@0.5.1.patch
-  metro@0.82.5: patches/metro@0.82.5.patch
