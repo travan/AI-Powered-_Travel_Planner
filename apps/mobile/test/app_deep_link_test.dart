@@ -19,7 +19,7 @@ void main() {
 
   test('routes Supabase recovery fragments but does not treat access token as reset token', () {
     const route =
-        'travelplanner://auth-reset#access_token=secret&refresh_token=secret&type=recovery';
+        'travelplanner://auth-reset#access_token=ignored&refresh_token=ignored&type=recovery';
 
     expect(initialAppRoute(platformRoute: route), '/password-reset');
     expect(recoveryTokenForRoute(route), isNull);

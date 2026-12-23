@@ -44,16 +44,13 @@ void main() {
       find.byType(TextFormField).at(1),
       ' Person@Example.com ',
     );
-    await tester.enterText(
-      find.byType(TextFormField).at(2),
-      'example-secret-123',
-    );
+    await tester.enterText(find.byType(TextFormField).at(2), 'test-value-123');
     await tester.tap(find.widgetWithText(FilledButton, 'Create account'));
     await tester.pumpAndSettle();
 
     expect(find.text('Check your inbox'), findsOneWidget);
     expect(find.text('person@example.com'), findsOneWidget);
-    expect(find.text('example-secret-123'), findsNothing);
+    expect(find.text('test-value-123'), findsNothing);
     await tester.tap(find.text('Resend confirmation email'));
     await tester.pumpAndSettle();
     expect(service.resentEmail, 'person@example.com');

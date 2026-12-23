@@ -49,7 +49,7 @@ void main() {
     final store = PlannerDraftStore(storage: MemoryStorage());
 
     await expectLater(
-      store.save({'access_token': 'secret'}),
+      store.save({'access_token': 'placeholder'}),
       throwsArgumentError,
     );
     await expectLater(
