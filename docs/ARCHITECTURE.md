@@ -4,13 +4,13 @@
 
 - `apps/server` owns the NestJS HTTP API, auth endpoints, database clients, repositories, and the canonical local PostgreSQL bootstrap.
 - `apps/web` owns the Next.js web interface. It calls the API through same-origin `/api/*` URLs in the browser and a server-side API target during SSR.
-- `apps/mobile` owns the Expo/React Native interface. It calls the same HTTP API and reads the API base URL through `apps/mobile/lib/api.ts`.
+- `apps/mobile` owns the Flutter Android/iOS client. It calls the existing HTTP API. The previous Expo/React Native source is retained in `apps/mobile-react-native.zip` for reference and is not used by current CI.
 - `apps/api` is a legacy code area. Its old modules and tests are not the production API entrypoint or database bootstrap.
 
 ## Shared packages
 
 - `packages/types` holds cross-app request, response, and domain contracts.
-- `packages/api-client` holds API URL resolution used by both clients. Route-specific wrappers remain in the web client today; migrate them here when both apps need the same operation.
+- `packages/api-client` holds shared TypeScript API URL resolution used by the web client. Flutter currently owns its Dart HTTP boundary in `apps/mobile/lib/api_client.dart`.
 - `packages/design-tokens/tokens.json` is the shared source for colors, spacing, font families, and radii. `scripts/generate-design-tokens.mjs` creates the Tailwind theme at `packages/design-tokens/tokens.css`; mobile styles import the same JSON values.
 - `packages/ui` contains web-oriented React components. It is not a React Native component library; tokens/contracts are shared while platform components remain native.
 
@@ -32,7 +32,7 @@ The separate `supabase/migrations` directory targets a Supabase project with Sup
 ## Regression coverage
 
 - `tests/unit` covers pure logic and repository/service behavior.
-- `e2e/specs` exercises web and mobile browser journeys against deterministic mock API/auth services. These tests do not prove the local PostgreSQL role or grants are correct.
+- `e2e/specs` exercises browser journeys against deterministic mock API/auth services. Native Flutter integration tests live in `apps/mobile/integration_test` and use the mock API. These tests do not prove the local PostgreSQL role or grants are correct.
 - `e2e/regression/local-postgres-auth.mjs` exercises real local signup, session lookup, logout/revocation, and login against the running server/PostgreSQL stack. Run it with `pnpm test:regression:local-auth` after local startup.
 
 ## Docker files

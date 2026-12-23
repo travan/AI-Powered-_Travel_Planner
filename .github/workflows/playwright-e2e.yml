@@ -9,18 +9,15 @@ on:
 
 jobs:
   test:
-    name: E2E Tests (${{ matrix.target }})
+    name: Web Playwright E2E
     # Playwright 1.59 does not support the Ubuntu 26.04 ubuntu-latest image.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix:
-        target: [web, mobile]
     env:
       NODE_ENV: development
-      E2E_TARGET: ${{ matrix.target }}
-      EXPO_ROUTER_APP_ROOT: app
+      E2E_TARGET: web
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -47,13 +44,13 @@ jobs:
       - name: Install Playwright browsers
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Run Playwright ${{ matrix.target }} tests
+      - name: Run web Playwright tests
         run: pnpm exec playwright test
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: playwright-report-${{ matrix.target }}
+          name: playwright-report-web
           path: playwright-report/
           retention-days: 30

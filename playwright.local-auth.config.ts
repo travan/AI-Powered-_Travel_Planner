@@ -1,13 +1,11 @@
 import path from "node:path";
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig } from "@playwright/test";
 
 const ROOT = __dirname;
 const API_PORT = process.env.E2E_LOCAL_AUTH_API_PORT ?? "3302";
 const API_URL = `http://127.0.0.1:${API_PORT}`;
 const WEB_PORT = process.env.E2E_LOCAL_AUTH_WEB_PORT ?? "3202";
 const WEB_URL = `http://127.0.0.1:${WEB_PORT}`;
-const MOBILE_PORT = process.env.E2E_LOCAL_AUTH_MOBILE_PORT ?? "8282";
-const MOBILE_URL = `http://127.0.0.1:${MOBILE_PORT}`;
 
 export default defineConfig({
   testDir: path.join(ROOT, "e2e/specs"),
@@ -51,37 +49,12 @@ export default defineConfig({
       stderr: "pipe",
       timeout: 120_000,
     },
-    {
-      command: `./node_modules/.bin/expo start --web --port ${MOBILE_PORT}`,
-      cwd: path.join(ROOT, "apps/mobile"),
-      url: MOBILE_URL,
-      reuseExistingServer: false,
-      env: {
-        ...process.env,
-        CI: "1",
-        NODE_ENV: "development",
-        EXPO_NO_TELEMETRY: "1",
-        EXPO_ROUTER_APP_ROOT: "app",
-        EXPO_PUBLIC_API_URL: API_URL,
-        EXPO_PUBLIC_AUTH_PROVIDER: "local",
-        EXPO_PUBLIC_ENABLE_MOCK_AUTH: "false",
-        EXPO_PUBLIC_WEB_URL: WEB_URL,
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 180_000,
-    },
   ],
   projects: [
     {
       name: "web-local-auth",
       testMatch: "**/web.local-auth.e2e.spec.ts",
       use: { baseURL: WEB_URL, viewport: { width: 1440, height: 960 } },
-    },
-    {
-      name: "mobile-local-auth",
-      testMatch: "**/mobile-web.local-auth.e2e.spec.ts",
-      use: { ...devices["Pixel 5"], baseURL: MOBILE_URL },
     },
   ],
 });

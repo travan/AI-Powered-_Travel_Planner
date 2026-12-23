@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { planningQuotaState } from "../../../../packages/types/src/planning-quota";
-import { planningErrorMessage } from "../../../../apps/mobile/lib/planning-errors";
 import { classifyJobError } from "../../../../apps/server/src/modules/itinerary/journey/planning-job-error";
 import {
   PlanningGenerationError,
@@ -79,19 +78,5 @@ describe("planning quota recovery", () => {
     ).toBe(true);
     expect(isWorkersAiQuota({ code: 4006, message: "AiError: you have used up your daily free allocation of 10,000 neurons" })).toBe(true);
     expect(isWorkersAiQuota({ code: 4006, message: "unknown provider failure" })).toBe(false);
-  });
-  it("shows mobile users the Vietnam reset time and an explicit fresh-request instruction", () => {
-    const message = planningErrorMessage(
-      quotaJob.error_code,
-      "vi",
-      quotaJob.error_params,
-      2,
-    );
-    expect(message).toContain("07:00");
-    expect(message).toContain("giờ Việt Nam");
-    expect(message).toContain("yêu cầu mới");
-    expect(planningErrorMessage("AI_QUOTA_EXHAUSTED", "vi", {})).toContain(
-      "Chưa xác định",
-    );
   });
 });

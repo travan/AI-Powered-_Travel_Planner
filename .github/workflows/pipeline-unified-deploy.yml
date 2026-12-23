@@ -59,19 +59,16 @@ jobs:
         run: pnpm test:coverage
 
   e2e_tests:
-    name: E2E Tests (${{ matrix.target }})
+    name: Web Playwright E2E
     # Playwright 1.59 does not support the Ubuntu 26.04 ubuntu-latest image.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix:
-        target: [web, mobile]
     env:
       NODE_ENV: development
       AI_PROVIDER: mock
-      E2E_TARGET: ${{ matrix.target }}
-      EXPO_ROUTER_APP_ROOT: app
+      E2E_TARGET: web
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -92,7 +89,7 @@ jobs:
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_e2e == true }}
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Run Playwright ${{ matrix.target }} tests
+      - name: Run web Playwright tests
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_e2e == true }}
         run: pnpm test:e2e
 
@@ -100,9 +97,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-${{ matrix.target }}
+          name: playwright-report-web
           path: playwright-report/
           retention-days: 14
+
+  flutter_mobile_tests:
+    name: Flutter Mobile Tests
+    uses: ./.github/workflows/flutter-mobile-tests.yml
 
   build_unified:
     name: Build Unified Artifacts
@@ -110,6 +111,7 @@ jobs:
     needs:
       - quality_and_tests
       - e2e_tests
+      - flutter_mobile_tests
     steps:
       - name: Checkout
         uses: actions/checkout@v4

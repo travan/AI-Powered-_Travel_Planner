@@ -55,7 +55,7 @@ async function startServers() {
   });
 
   spawnManaged("mobile-web", "./node_modules/.bin/expo", ["start", "--web", "--port", ports.mobile], {
-    cwd: path.join(root, "apps/mobile"),
+    cwd: path.join(root, "apps/mobile-react-native"),
     env: {
       ...process.env,
       CI: "1",

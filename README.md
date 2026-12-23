@@ -23,7 +23,7 @@ An intelligent travel planning application that leverages AI to generate persona
 
 ### User Experience
 - **Progressive UX**: Overview cards first, then detailed itineraries
-- **Cross-Platform**: Web app (Next.js) and mobile app (Expo/React Native)
+- **Cross-Platform**: Next.js web app and native Flutter mobile app
 - **User Accounts**: Google/email authentication, save and share itineraries
 - **Export Options**: PDF export for premium users
 - **Internationalization**: Multi-language support for global users
@@ -38,7 +38,7 @@ The Vercel project is rooted at `apps/web` and builds the Next.js client. It doe
 apps/
 ├── server/       # NestJS API, database adapters, migrations, local DB bootstrap
 ├── web/          # Next.js web client
-├── mobile/       # Expo / React Native client
+├── mobile/       # Flutter Android/iOS client
 └── api/          # Legacy API modules and tests; not the deployed server entrypoint
 
 packages/
@@ -55,16 +55,18 @@ e2e/
 └── regression/   # Checks against a running local API and PostgreSQL
 ```
 
+The former Expo/React Native source is preserved in `apps/mobile-react-native.zip` for reference. It is not a pnpm workspace and is not used by current CI.
+
 ## 🛠️ Tech Stack
 
 - **Frontend**: Next.js, React, TypeScript, Tailwind CSS
-- **Mobile**: Expo, React Native
+- **Mobile**: Flutter, Dart
 - **Backend**: Node.js, TypeScript
 - **Database**: PostgreSQL; local PostgreSQL and Supabase PostgreSQL use the same server SQL adapter
 - **AI**: Custom AI integration for itinerary generation
 - **Testing**: Vitest (unit), Playwright (E2E)
 - **Build Tools**: Turbo, pnpm
-- **Deployment**: Configurable for Vercel, Expo, etc.
+- **Deployment**: Web/API deploy separately; mobile Android/iOS artifacts are built with Flutter
 
 ## 📋 Local setup
 
@@ -89,7 +91,7 @@ e2e/
    pnpm dev:server
    pnpm --dir apps/web dev
    ```
-   Start the mobile app separately with `pnpm --dir apps/mobile start`. Mobile auth defaults to `EXPO_PUBLIC_AUTH_PROVIDER=local` and uses the same server/PostgreSQL auth endpoints as web. Android Emulator uses `10.0.2.2` by default; for a physical device, set `EXPO_PUBLIC_API_URL` to the machine's LAN address. Set the provider to `supabase` and configure its public URL/key to use Supabase Auth instead. Local password recovery stays disabled until the server has an email sender and recovery endpoint; Supabase recovery links work only for Supabase Auth accounts.
+   Start the Flutter mobile app separately with `cd apps/mobile && flutter pub get && flutter run --dart-define=API_BASE_URL=http://10.0.2.2:3001`. Use `http://localhost:3001` on the iOS simulator or the development machine's LAN address on a physical device. The archived Expo client is retained at `apps/mobile-react-native.zip`; current native mobile CI runs Flutter unit/widget and Android emulator integration tests.
 
 ### Local Database Ports and Docker Modes
 
@@ -112,12 +114,12 @@ Choose one app runtime at a time because both modes use ports 3000 and 3001:
 
 ### Development
 ```bash
-# Start all apps in development mode
+# Start the pnpm workspaces; start Flutter from its own folder below
 pnpm dev
 
 # Or run specific apps
 pnpm --dir apps/web dev      # Web app only
-pnpm --dir apps/mobile start # Mobile app only
+cd apps/mobile && flutter run --dart-define=API_BASE_URL=http://10.0.2.2:3001 # Flutter mobile app
 pnpm dev:server              # API only
 ```
 
@@ -211,38 +213,43 @@ pnpm test:coverage
 # E2E tests
 pnpm test:e2e
 
-# E2E tests for specific platforms
-pnpm test:e2e:web     # Web desktop
-pnpm test:e2e:mobile  # Mobile web
+# E2E and Flutter checks
+pnpm test:e2e:web       # Playwright web/browser flows
+pnpm test:flutter:analyze
+pnpm test:flutter:unit
+pnpm test:e2e:mobile    # Flutter native integration test (connected simulator/emulator)
 pnpm test:e2e:auth    # Auth contracts (flow mode + error-http mode)
 pnpm test:e2e:auth:flow
 pnpm test:e2e:auth:error-http
 
 # Auth-focused E2E contracts
 pnpm exec playwright test e2e/specs/web.auth.contract.spec.ts --project=web-desktop
-pnpm exec playwright test e2e/specs/mobile-web.auth.contract.spec.ts --project=mobile-web
 NEXT_PUBLIC_E2E_FORCE_REAL_AUTH_CLIENT=true pnpm exec playwright test e2e/specs/web.auth.error.contract.spec.ts --project=web-desktop
 ```
 
 ### Auth Test Modes (Playwright)
 
-- Default mode is mock auth (fast and deterministic) for both web and mobile-web projects.
-- This mode validates full login/signup UI flows, protected route redirects, and post-auth navigation without external auth dependencies.
+- Default mode is mock auth (fast and deterministic) for web Playwright projects.
+- These tests validate web login/signup UI flows, protected route redirects, and post-auth navigation without external auth dependencies.
 - Auth contract suite is split into two explicit modes:
-   - `pnpm test:e2e:auth:flow`: mock mode for web/mobile auth flow contracts.
+   - `pnpm test:e2e:auth:flow`: mock mode for web auth flow contracts.
    - `pnpm test:e2e:auth:error-http`: real HTTP path mode for web error-normalization intercept tests.
 - `pnpm test:e2e:auth` runs both modes sequentially.
 - To force Supabase auth mode in Playwright, override both flags:
 
 ```bash
-ENABLE_MOCK_AUTH_SERVER=false EXPO_PUBLIC_ENABLE_MOCK_AUTH=false pnpm test:e2e
+ENABLE_MOCK_AUTH_SERVER=false pnpm test:e2e:web
 ```
 
 - When Supabase auth mode is enabled, make sure these are set before running tests:
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-   - `EXPO_PUBLIC_SUPABASE_URL`
-   - `EXPO_PUBLIC_SUPABASE_ANON_KEY`
+
+For the Flutter native E2E test, start the local mock API first with
+`PORT=3301 node e2e/mock-api-server.mjs`; use
+`FLUTTER_E2E_API_URL=http://10.0.2.2:3301` for Android emulators. See
+`apps/mobile/README.md` for full Flutter test setup.
+Flutter Supabase auth is configured separately using `--dart-define` values documented in `apps/mobile/README.md`.
 
 ## 📊 Demo Data
 
@@ -290,7 +297,10 @@ We welcome contributions! Please follow these steps:
 | `pnpm test` | Run unit tests |
 | `pnpm test:coverage` | Run unit tests with coverage |
 | `pnpm test:e2e` | Run end-to-end tests |
-| `pnpm test:e2e:auth:flow` | Run auth flow contracts in mock mode (web + mobile-web) |
+| `pnpm test:flutter:analyze` | Analyze the Flutter mobile app |
+| `pnpm test:flutter:unit` | Run Flutter unit and widget tests |
+| `pnpm test:e2e:mobile` | Run native Flutter integration test against local mock API |
+| `pnpm test:e2e:auth:flow` | Run web auth flow contracts in mock mode |
 | `pnpm test:e2e:auth:error-http` | Run web auth error-normalization contracts via HTTP intercept mode |
 | `pnpm test:e2e:auth` | Run both auth contract modes |
 | `pnpm test:regression:local-auth` | Exercise signup, session validation, logout/revocation, and login against the local PostgreSQL-backed API |
@@ -305,7 +315,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 - Built with [Next.js](https://nextjs.org/)
 - Database powered by [Supabase](https://supabase.com/)
-- Mobile development with [Expo](https://expo.dev/)
+- Mobile development with [Flutter](https://flutter.dev/)
 - Testing with [Playwright](https://playwright.dev/) and [Vitest](https://vitest.dev/)
 
 ---
