@@ -57,6 +57,10 @@ jobs:
           java-version: "21"
       - name: Resolve Flutter dependencies
         run: flutter pub get --enforce-lockfile
+      - name: Free disk space for Android emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/share/boost /opt/ghc
+          df -h "$HOME"
       - name: Start deterministic mock API
         working-directory: .
         env:
