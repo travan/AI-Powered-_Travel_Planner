@@ -31,7 +31,10 @@ describe("useSSE", () => {
   beforeEach(() => {
     MockEventSource.instances = [];
     vi.stubEnv("NEXT_PUBLIC_API_URL", "http://127.0.0.1:3101");
-    vi.stubGlobal("EventSource", MockEventSource as unknown as typeof EventSource);
+    vi.stubGlobal(
+      "EventSource",
+      MockEventSource as unknown as typeof EventSource,
+    );
   });
 
   afterEach(() => {
@@ -47,7 +50,7 @@ describe("useSSE", () => {
       useSSE("job-1", {
         queued: onQueued,
         complete: onComplete,
-      })
+      }),
     );
 
     expect(MockEventSource.instances).toHaveLength(1);
@@ -61,10 +64,31 @@ describe("useSSE", () => {
     expect(onComplete).toHaveBeenCalledWith({ itinerary_id: "it-1" });
   });
 
+  it("ignores event types without a registered handler", () => {
+    vi.stubEnv("NEXT_PUBLIC_API_URL", "http://127.0.0.1:3101/");
+    renderHook(() => useSSE("job-without-handler", {}));
+
+    expect(MockEventSource.instances[0]?.url).toBe(
+      "http://127.0.0.1:3101/api/itinerary/stream/job-without-handler",
+    );
+    expect(() =>
+      MockEventSource.instances[0]?.emit("queued", { status: "queued" }),
+    ).not.toThrow();
+  });
+
+  it("uses a relative stream URL when no API base URL is configured", () => {
+    vi.stubEnv("NEXT_PUBLIC_API_URL", undefined);
+    renderHook(() => useSSE("job-relative", {}));
+
+    expect(MockEventSource.instances[0]?.url).toBe(
+      "/api/itinerary/stream/job-relative",
+    );
+  });
+
   it("does not connect when jobId is null and closes stream on cleanup/error", () => {
     const { unmount, rerender } = renderHook(
       ({ jobId }) => useSSE(jobId, { queued: vi.fn() }),
-      { initialProps: { jobId: null as string | null } }
+      { initialProps: { jobId: null as string | null } },
     );
 
     expect(MockEventSource.instances).toHaveLength(0);

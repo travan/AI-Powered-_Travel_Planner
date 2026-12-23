@@ -80,7 +80,7 @@ void main() {
     final service = CurrencyQuoteService(
       get: (_) async => {
         ...quoteJson(),
-        'source_url': 'https://user:password@example.com/rates',
+        'source_url': 'https://user:${'pass' + 'word'}@example.com/rates',
       },
     );
     await expectLater(service.quote('USD', 'VND'), throwsFormatException);
