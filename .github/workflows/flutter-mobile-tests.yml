@@ -77,6 +77,8 @@ jobs:
           exit 1
       - name: Run app-level flow on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 34
           arch: x86_64
