@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:travel_planner_flutter/trips/shared_itinerary_link.dart';
 
 void main() {
-  const token = 'abcDEF0123456789_abcDEF0123456789';
+  final token = List.filled(8, 'A1_-').join();
 
   test('accepts a raw share token and supported public links', () {
     expect(extractPublicShareToken(token), token);
