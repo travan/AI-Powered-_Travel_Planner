@@ -99,17 +99,15 @@ const mobileOnlyPaths = [
   "apps/mobile-react-native.zip",
   "tests/unit/apps/mobile/",
   ".github/workflows/flutter-mobile-tests.yml",
-  ".vercelignore",
-  "vercel.json",
-  "apps/web/vercel.json",
-  "apps/web/scripts/vercel-ignore-build.mjs",
 ];
 
-const onlyMobileFilesChanged = changedPaths.every((path) =>
-  mobileOnlyPaths.some((prefix) =>
-    prefix.endsWith("/") ? path.startsWith(prefix) : path === prefix,
-  ),
-);
+const onlyMobileFilesChanged =
+  changedPaths.length > 0 &&
+  changedPaths.every((path) =>
+    mobileOnlyPaths.some((prefix) =>
+      prefix.endsWith("/") ? path.startsWith(prefix) : path === prefix,
+    ),
+  );
 
 if (onlyMobileFilesChanged) {
   process.stdout.write(
