@@ -23,7 +23,24 @@ try {
   }).trim();
 
   if (!previousCommit && process.env["VERCEL_GIT_PULL_REQUEST_ID"]) {
-    for (const baseRef of ["origin/main", "main", "origin/HEAD"]) {
+    let fetchedMain = false;
+
+    try {
+      execFileSync("git", ["fetch", "--no-tags", "--depth=100", "origin", "main"], {
+        cwd: repositoryRoot,
+        stdio: "ignore",
+      });
+      fetchedMain = true;
+    } catch {
+      // Existing refs may still provide a usable merge base.
+    }
+
+    const baseRefs = ["origin/main", "main", "origin/HEAD"];
+    if (fetchedMain) {
+      baseRefs.unshift("FETCH_HEAD");
+    }
+
+    for (const baseRef of baseRefs) {
       try {
         previousCommit = execFileSync(
           "git",
