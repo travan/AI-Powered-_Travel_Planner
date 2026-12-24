@@ -262,7 +262,9 @@ export function NotificationBell({ className }: { className?: string }) {
                       <Link
                         href={destination(item)}
                         prefetch={false}
-                        onPointerEnter={(event) => {
+                        onPointerEnter={(
+                          event: React.PointerEvent<HTMLAnchorElement>,
+                        ) => {
                           if (event.pointerType === "mouse")
                             void store.markRead(item.id);
                         }}
