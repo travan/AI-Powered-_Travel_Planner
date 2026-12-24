@@ -22,7 +22,7 @@ try {
     encoding: "utf8",
   }).trim();
 
-  if (!previousCommit && process.env["VERCEL_GIT_PULL_REQUEST_ID"]) {
+  if (!previousCommit) {
     const commitRef = process.env["VERCEL_GIT_COMMIT_REF"];
 
     if (commitRef) {
