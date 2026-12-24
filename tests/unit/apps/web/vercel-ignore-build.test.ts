@@ -63,7 +63,7 @@ function runIgnoreBuild(changedPaths: string[]) {
   }
 }
 
-describe("Vercel ignore build command", () => {
+describe("Vercel web build filter", () => {
   it("skips a deployment when every changed file is mobile-only", () => {
     const result = runIgnoreBuild([
       "apps/mobile/lib/main.dart",
@@ -80,10 +80,39 @@ describe("Vercel ignore build command", () => {
       "mixed server and mobile code",
       ["apps/server/src/main.ts", "apps/mobile/lib/main.dart"],
     ],
+    ["documentation", ["README.md"]],
+  ])("skips changes to %s", (_description, changedPaths) => {
+    const result = runIgnoreBuild(changedPaths);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("Skipping Vercel build");
+  });
+
+  it.each([
     ["Vercel project configuration", ["apps/web/vercel.json"]],
+    ["repository Vercel configuration", ["vercel.json"]],
     ["Vercel ignore configuration", [".vercelignore"]],
     ["the ignore command", ["apps/web/scripts/vercel-ignore-build.mjs"]],
     ["web code", ["apps/web/app/page.tsx"]],
+    [
+      "web and server code together",
+      ["apps/web/app/page.tsx", "apps/server/src/main.ts"],
+    ],
+    [
+      "web and mobile code together",
+      ["apps/web/app/page.tsx", "apps/mobile/lib/main.dart"],
+    ],
+    ["a web API package", ["packages/api-client/src/index.ts"]],
+    ["shared configuration", ["packages/config/eslint/base.mjs"]],
+    ["design tokens", ["packages/design-tokens/src/index.ts"]],
+    ["web hooks", ["packages/hooks/src/index.ts"]],
+    ["shared web types", ["packages/types/src/index.ts"]],
+    ["shared UI components", ["packages/ui/src/index.ts"]],
+    ["the root package manifest", ["package.json"]],
+    ["the pnpm lockfile", ["pnpm-lock.yaml"]],
+    ["the workspace configuration", ["pnpm-workspace.yaml"]],
+    ["the Turbo configuration", ["turbo.json"]],
+    ["web design token generation", ["scripts/generate-design-tokens.mjs"]],
   ])("builds for changes to %s", (_description, changedPaths) => {
     const result = runIgnoreBuild(changedPaths);
 
@@ -91,10 +120,10 @@ describe("Vercel ignore build command", () => {
     expect(result.stdout).toContain("Continuing with the Vercel build");
   });
 
-  it("builds when no preceding change can be identified", () => {
+  it("builds when the commit diff is empty", () => {
     const result = runIgnoreBuild([]);
 
     expect(result.status).toBe(1);
-    expect(result.stdout).toContain("Continuing with the Vercel build");
+    expect(result.stdout).toContain("No changed paths were identified");
   });
 });

@@ -94,29 +94,43 @@ try {
   finish(1);
 }
 
-const mobileOnlyPaths = [
-  "apps/mobile/",
-  "apps/mobile-react-native.zip",
-  "tests/unit/apps/mobile/",
-  ".github/workflows/flutter-mobile-tests.yml",
+const webRelevantPaths = [
+  "apps/web/",
+  "packages/api-client/",
+  "packages/config/",
+  "packages/design-tokens/",
+  "packages/hooks/",
+  "packages/types/",
+  "packages/ui/",
+  "scripts/generate-design-tokens.mjs",
+  "apps/web/scripts/vercel-ignore-build.mjs",
+  ".vercelignore",
+  "vercel.json",
+  "apps/web/vercel.json",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "turbo.json",
 ];
 
-const onlyMobileFilesChanged =
-  changedPaths.length > 0 &&
-  changedPaths.every((path) =>
-    mobileOnlyPaths.some((prefix) =>
+const shouldBuildWeb =
+  changedPaths.length === 0 ||
+  changedPaths.some((path) =>
+    webRelevantPaths.some((prefix) =>
       prefix.endsWith("/") ? path.startsWith(prefix) : path === prefix,
     ),
   );
 
-if (onlyMobileFilesChanged) {
+if (!shouldBuildWeb) {
   process.stdout.write(
-    `Skipping Vercel build; changes are limited to mobile files (${changedPaths.length} file(s)).\n`,
+    `Skipping Vercel build; changed paths do not affect the web project (${changedPaths.length} file(s)).\n`,
   );
   finish(0);
 }
 
 process.stdout.write(
-  "Continuing with the Vercel build because non-mobile files changed.\n",
+  changedPaths.length === 0
+    ? "No changed paths were identified; continuing with the Vercel build.\n"
+    : "Continuing with the Vercel build because web-related files changed.\n",
 );
 finish(1);
