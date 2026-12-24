@@ -1,13 +1,8 @@
 import { execFileSync } from "node:child_process";
 import process from "node:process";
 
-const previousCommit = process.env["VERCEL_GIT_PREVIOUS_SHA"];
 const currentCommit = process.env["VERCEL_GIT_COMMIT_SHA"] ?? "HEAD";
-
-if (!previousCommit) {
-  process.stdout.write("No previous Vercel deployment SHA; continuing with the build.\n");
-  process.exit(1);
-}
+let previousCommit = process.env["VERCEL_GIT_PREVIOUS_SHA"];
 
 let changedPaths;
 
@@ -15,6 +10,28 @@ try {
   const repositoryRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
     encoding: "utf8",
   }).trim();
+
+  if (!previousCommit && process.env["VERCEL_GIT_PULL_REQUEST_ID"]) {
+    for (const baseRef of ["origin/main", "main", "origin/HEAD"]) {
+      try {
+        previousCommit = execFileSync(
+          "git",
+          ["merge-base", currentCommit, baseRef],
+          { cwd: repositoryRoot, encoding: "utf8" },
+        ).trim();
+        break;
+      } catch {
+        // The next candidate may be available in Vercel's shallow clone.
+      }
+    }
+  }
+
+  if (!previousCommit) {
+    process.stdout.write(
+      "No comparison SHA is available; continuing with the build.\n",
+    );
+    process.exit(1);
+  }
 
   changedPaths = execFileSync(
     "git",
@@ -38,6 +55,7 @@ const mobileOnlyPaths = [
   "apps/mobile-react-native.zip",
   "tests/unit/apps/mobile/",
   ".github/workflows/flutter-mobile-tests.yml",
+  "vercel.json",
   "apps/web/vercel.json",
   "apps/web/scripts/vercel-ignore-build.mjs",
 ];
