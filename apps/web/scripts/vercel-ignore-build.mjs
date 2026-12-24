@@ -23,24 +23,40 @@ try {
   }).trim();
 
   if (!previousCommit && process.env["VERCEL_GIT_PULL_REQUEST_ID"]) {
-    let fetchedMain = false;
+    const commitRef = process.env["VERCEL_GIT_COMMIT_REF"];
+
+    if (commitRef) {
+      try {
+        execFileSync(
+          "git",
+          [
+            "fetch",
+            "--no-tags",
+            "--deepen=100",
+            "origin",
+            `+refs/heads/${commitRef}:refs/remotes/origin/${commitRef}`,
+          ],
+          { cwd: repositoryRoot, stdio: "ignore" },
+        );
+      } catch {
+        // The deployment checkout may not permit fetching the PR branch.
+      }
+    }
 
     try {
-      execFileSync("git", ["fetch", "--no-tags", "--depth=100", "origin", "main"], {
-        cwd: repositoryRoot,
-        stdio: "ignore",
-      });
-      fetchedMain = true;
+      const fetchArgs = [
+        "fetch",
+        "--no-tags",
+        "--depth=100",
+        "origin",
+        "+refs/heads/main:refs/remotes/origin/main",
+      ];
+      execFileSync("git", fetchArgs, { cwd: repositoryRoot, stdio: "ignore" });
     } catch {
       // Existing refs may still provide a usable merge base.
     }
 
-    const baseRefs = ["origin/main", "main", "origin/HEAD"];
-    if (fetchedMain) {
-      baseRefs.unshift("FETCH_HEAD");
-    }
-
-    for (const baseRef of baseRefs) {
+    for (const baseRef of ["origin/main", "main", "origin/HEAD"]) {
       try {
         previousCommit = execFileSync(
           "git",
