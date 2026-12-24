@@ -1,13 +1,24 @@
 import { execFileSync } from "node:child_process";
+import { rmSync } from "node:fs";
+import { resolve } from "node:path";
 import process from "node:process";
 
 const currentCommit = process.env["VERCEL_GIT_COMMIT_SHA"] ?? "HEAD";
 let previousCommit = process.env["VERCEL_GIT_PREVIOUS_SHA"];
+let repositoryRoot;
+
+function finish(exitCode) {
+  if (process.env["VERCEL"] === "1" && repositoryRoot) {
+    rmSync(resolve(repositoryRoot, ".git"), { recursive: true, force: true });
+  }
+
+  process.exit(exitCode);
+}
 
 let changedPaths;
 
 try {
-  const repositoryRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+  repositoryRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
     encoding: "utf8",
   }).trim();
 
@@ -30,7 +41,7 @@ try {
     process.stdout.write(
       "No comparison SHA is available; continuing with the build.\n",
     );
-    process.exit(1);
+    finish(1);
   }
 
   changedPaths = execFileSync(
@@ -47,7 +58,7 @@ try {
   process.stderr.write(
     `${error instanceof Error ? error.message : String(error)}\n`,
   );
-  process.exit(1);
+  finish(1);
 }
 
 const mobileOnlyPaths = [
@@ -55,6 +66,7 @@ const mobileOnlyPaths = [
   "apps/mobile-react-native.zip",
   "tests/unit/apps/mobile/",
   ".github/workflows/flutter-mobile-tests.yml",
+  ".vercelignore",
   "vercel.json",
   "apps/web/vercel.json",
   "apps/web/scripts/vercel-ignore-build.mjs",
@@ -70,10 +82,10 @@ if (onlyMobileFilesChanged) {
   process.stdout.write(
     `Skipping Vercel build; changes are limited to mobile files (${changedPaths.length} file(s)).\n`,
   );
-  process.exit(0);
+  finish(0);
 }
 
 process.stdout.write(
   "Continuing with the Vercel build because non-mobile files changed.\n",
 );
-process.exit(1);
+finish(1);
