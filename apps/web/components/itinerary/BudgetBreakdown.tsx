@@ -5,7 +5,6 @@ import { useAppLanguage } from "../i18n/LanguageProvider";
 import { UiText } from "../i18n/UiText";
 
 import type { BudgetBreakdown as BudgetBreakdownType } from "@travel/types";
-import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from "recharts";
 
 const COLORS = [
   "#6366f1",
@@ -39,6 +38,18 @@ export function BudgetBreakdown({ breakdown }: Props) {
   const hasEstimates = breakdown.items?.some(
     (item) => item.basis === "planning_estimate",
   );
+  const categoryTotal = categories.reduce(
+    (total, category) => total + category.value,
+    0,
+  );
+  let chartOffset = 0;
+  const chartGradient = categories
+    .map((category, index) => {
+      const start = chartOffset;
+      chartOffset += (category.value / categoryTotal) * 100;
+      return `${COLORS[index % COLORS.length]} ${start}% ${chartOffset}%`;
+    })
+    .join(", ");
   const money = (value: number) =>
     value.toLocaleString(formattingLocale, { maximumFractionDigits: 2 });
 
@@ -114,30 +125,19 @@ export function BudgetBreakdown({ breakdown }: Props) {
       <div className="flex flex-col gap-6 sm:flex-row sm:items-center">
         {/* Pie chart */}
         {categories.length > 0 && (
-          <div className="h-48 w-full sm:w-48 shrink-0">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={categories}
-                  dataKey="value"
-                  nameKey="label"
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={48}
-                  outerRadius={72}
-                  paddingAngle={2}
-                >
-                  {categories.map((_, i) => (
-                    <Cell key={i} fill={COLORS[i % COLORS.length]} />
-                  ))}
-                </Pie>
-                <Tooltip
-                  formatter={(value: number) =>
-                    `${breakdown.currency ?? "USD"} ${value.toLocaleString(formattingLocale)}`
-                  }
-                />
-              </PieChart>
-            </ResponsiveContainer>
+          <div className="flex h-48 w-full shrink-0 items-center justify-center sm:w-48">
+            <div
+              role="img"
+              aria-label={
+                formattingLocale === "vi"
+                  ? "Biểu đồ phân bổ ngân sách theo hạng mục"
+                  : "Budget breakdown by category chart"
+              }
+              className="flex h-36 w-36 items-center justify-center rounded-full"
+              style={{ background: `conic-gradient(${chartGradient})` }}
+            >
+              <div className="h-24 w-24 rounded-full bg-white" />
+            </div>
           </div>
         )}
 
