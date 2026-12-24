@@ -1,6 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
-import { resolve } from "node:path";
 import process from "node:process";
 
 const currentCommit = process.env["VERCEL_GIT_COMMIT_SHA"] ?? "HEAD";
@@ -8,10 +6,6 @@ let previousCommit = process.env["VERCEL_GIT_PREVIOUS_SHA"];
 let repositoryRoot;
 
 function finish(exitCode) {
-  if (process.env["VERCEL"] === "1" && repositoryRoot) {
-    rmSync(resolve(repositoryRoot, ".git"), { recursive: true, force: true });
-  }
-
   process.exit(exitCode);
 }
 
@@ -94,31 +88,49 @@ try {
   finish(1);
 }
 
-const mobileOnlyPaths = [
-  "apps/mobile/",
-  "apps/mobile-react-native.zip",
-  "tests/unit/apps/mobile/",
-  ".github/workflows/flutter-mobile-tests.yml",
+const webRelevantPaths = [
+  "apps/web/",
+  "packages/api-client/",
+  "packages/config/",
+  "packages/design-tokens/",
+  "packages/hooks/",
+  "packages/types/",
+  "packages/ui/",
+  "scripts/generate-design-tokens.mjs",
+  "apps/web/scripts/vercel-ignore-build.mjs",
   ".vercelignore",
   "vercel.json",
   "apps/web/vercel.json",
-  "apps/web/scripts/vercel-ignore-build.mjs",
+  "package.json",
+  ".npmrc",
+  ".nvmrc",
+  ".node-version",
+  "pnpmfile.cjs",
+  ".pnpmfile.cjs",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "patches/",
+  "turbo.json",
 ];
 
-const onlyMobileFilesChanged = changedPaths.every((path) =>
-  mobileOnlyPaths.some((prefix) =>
-    prefix.endsWith("/") ? path.startsWith(prefix) : path === prefix,
-  ),
-);
+const shouldBuildWeb =
+  changedPaths.length === 0 ||
+  changedPaths.some((path) =>
+    webRelevantPaths.some((prefix) =>
+      prefix.endsWith("/") ? path.startsWith(prefix) : path === prefix,
+    ),
+  );
 
-if (onlyMobileFilesChanged) {
+if (!shouldBuildWeb) {
   process.stdout.write(
-    `Skipping Vercel build; changes are limited to mobile files (${changedPaths.length} file(s)).\n`,
+    `Skipping Vercel build; changed paths do not affect the web project (${changedPaths.length} file(s)).\n`,
   );
   finish(0);
 }
 
 process.stdout.write(
-  "Continuing with the Vercel build because non-mobile files changed.\n",
+  changedPaths.length === 0
+    ? "No changed paths were identified; continuing with the Vercel build.\n"
+    : "Continuing with the Vercel build because web-related files changed.\n",
 );
 finish(1);
