@@ -1,5 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +18,10 @@ const script = fileURLToPath(
   ),
 );
 
-function runIgnoreBuild(changedPaths: string[]) {
+function runIgnoreBuild(
+  changedPaths: string[],
+  envOverrides: Record<string, string> = {},
+) {
   const repository = mkdtempSync(path.join(tmpdir(), "vercel-ignore-build-"));
 
   try {
@@ -53,11 +62,15 @@ function runIgnoreBuild(changedPaths: string[]) {
         VERCEL: "0",
         VERCEL_GIT_COMMIT_SHA: currentCommit,
         VERCEL_GIT_PREVIOUS_SHA: previousCommit,
+        ...envOverrides,
       },
       encoding: "utf8",
     });
 
-    return result;
+    return {
+      ...result,
+      gitDirectoryExists: existsSync(path.join(repository, ".git")),
+    };
   } finally {
     rmSync(repository, { recursive: true, force: true });
   }
@@ -109,6 +122,11 @@ describe("Vercel web build filter", () => {
     ["shared web types", ["packages/types/src/index.ts"]],
     ["shared UI components", ["packages/ui/src/index.ts"]],
     ["the root package manifest", ["package.json"]],
+    ["npm configuration", [".npmrc"]],
+    ["the Node version file", [".nvmrc"]],
+    ["the alternate Node version file", [".node-version"]],
+    ["pnpm hooks", ["pnpmfile.cjs"]],
+    ["pnpm patches", ["patches/next.patch"]],
     ["the pnpm lockfile", ["pnpm-lock.yaml"]],
     ["the workspace configuration", ["pnpm-workspace.yaml"]],
     ["the Turbo configuration", ["turbo.json"]],
@@ -125,5 +143,33 @@ describe("Vercel web build filter", () => {
 
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("No changed paths were identified");
+  });
+
+  it("builds when the previous commit SHA is unavailable", () => {
+    const result = runIgnoreBuild([], {
+      VERCEL_GIT_PREVIOUS_SHA: "",
+      VERCEL_GIT_COMMIT_REF: "",
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("No changed paths were identified");
+  });
+
+  it("builds when the deployment commit cannot be inspected", () => {
+    const result = runIgnoreBuild(["apps/mobile/lib/main.dart"], {
+      VERCEL_GIT_COMMIT_SHA: "missing-commit",
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Could not inspect the Vercel commit diff");
+  });
+
+  it("does not delete Git metadata when invoked by Vercel", () => {
+    const result = runIgnoreBuild(["apps/mobile/lib/main.dart"], {
+      VERCEL: "1",
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.gitDirectoryExists).toBe(true);
   });
 });

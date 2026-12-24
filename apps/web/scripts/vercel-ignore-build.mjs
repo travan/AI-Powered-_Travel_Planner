@@ -1,6 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
-import { resolve } from "node:path";
 import process from "node:process";
 
 const currentCommit = process.env["VERCEL_GIT_COMMIT_SHA"] ?? "HEAD";
@@ -8,10 +6,6 @@ let previousCommit = process.env["VERCEL_GIT_PREVIOUS_SHA"];
 let repositoryRoot;
 
 function finish(exitCode) {
-  if (process.env["VERCEL"] === "1" && repositoryRoot) {
-    rmSync(resolve(repositoryRoot, ".git"), { recursive: true, force: true });
-  }
-
   process.exit(exitCode);
 }
 
@@ -108,8 +102,14 @@ const webRelevantPaths = [
   "vercel.json",
   "apps/web/vercel.json",
   "package.json",
+  ".npmrc",
+  ".nvmrc",
+  ".node-version",
+  "pnpmfile.cjs",
+  ".pnpmfile.cjs",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
+  "patches/",
   "turbo.json",
 ];
 
